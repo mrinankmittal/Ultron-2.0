@@ -8,7 +8,7 @@ from ultron.cli import main
 from ultron.config import Settings
 from ultron.core import startup
 from ultron.core.startup import StartupService, format_diagnostics, run_diagnostics
-from ultron.events import Activity, EventBus, Reply
+from ultron.events import Activity, EventBus, SpeakRequest
 from ultron.logging_setup import SecretFilter
 
 
@@ -57,7 +57,8 @@ def test_startup_service_greets_without_toast(
     service.stop(timeout=2.0)
 
     assert service.online is True
-    replies = recorder.of(Reply)
+    # The greeting is a SpeakRequest so the assistant shows *and* speaks it.
+    replies = recorder.of(SpeakRequest)
     assert len(replies) == 1
     assert settings.assistant.user_title in replies[0].text  # type: ignore[attr-defined]
     assert recorder.of(Activity)[0].status == "ok"  # type: ignore[attr-defined]

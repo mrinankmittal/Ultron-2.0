@@ -1,0 +1,265 @@
+"""Speech-to-text: a provider interface, the faster-whisper implementation, and the
+`Transcriber` service that turns `AudioSegment` events into `Transcript` + `TextInput`."""
+
+from __future__ import annotations
+
+import logging
+import math
+import os
+import queue
+import threading
+import time
+import wave
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Protocol
+
+import numpy as np
+
+from ultron.config import Settings
+from ultron.errors import ProviderError, ServiceError
+from ultron.events import Activity, AudioSegment, ErrorEvent, EventBus, TextInput, Transcript
+
+log = logging.getLogger(__name__)
+
+_STOP = object()
+
+
+@dataclass(slots=True)
+class TranscriptResult:
+    text: str
+    language: str = ""
+    confidence: float | None = None
+    seconds: float = 0.0
+
+
+class STTProvider(Protocol):
+    name: str
+
+    def load(self) -> None: ...
+
+    def transcribe(self, samples: np.ndarray, sample_rate: int) -> TranscriptResult: ...
+
+    def describe(self) -> str: ...
+
+
+class FasterWhisperSTT:
+    """Local Whisper via CTranslate2. GPU when requested/available, CPU otherwise."""
+
+    name = "faster_whisper"
+
+    def __init__(self, settings: Settings) -> None:
+        self._settings = settings
+        self._model: Any = None
+        self.device = "cpu"
+        self.compute_type = "int8"
+        self._download_root = settings.paths.models_dir
+
+    def _plan(self) -> list[tuple[str, str]]:
+        stt = self._settings.stt
+        plan: list[tuple[str, str]] = []
+        want_gpu = stt.device in ("auto", "cuda")
+        if want_gpu:
+            plan.append(("cuda", stt.compute_type if stt.compute_type != "auto" else "float16"))
+        if stt.device in ("auto", "cpu"):
+            plan.append(("cpu", stt.compute_type if stt.compute_type != "auto" else "int8"))
+        return plan
+
+    def load(self) -> None:
+        from faster_whisper import WhisperModel
+
+        os.environ.setdefault("HF_HUB_DISABLE_SYMLINKS_WARNING", "1")
+        self._download_root.mkdir(parents=True, exist_ok=True)
+        errors: list[str] = []
+        for device, compute_type in self._plan():
+            try:
+                began = time.perf_counter()
+                self._model = WhisperModel(
+                    self._settings.stt.model,
+                    device=device,
+                    compute_type=compute_type,
+                    download_root=str(self._download_root),
+                )
+                self.device, self.compute_type = device, compute_type
+                log.info(
+                    "whisper %s loaded on %s/%s in %.1fs",
+                    self._settings.stt.model,
+                    device,
+                    compute_type,
+                    time.perf_counter() - began,
+                )
+                return
+            except Exception as exc:  # noqa: BLE001 - try the next device
+                errors.append(f"{device}/{compute_type}: {type(exc).__name__}: {exc}")
+                log.warning("whisper could not load on %s/%s: %s", device, compute_type, exc)
+        raise ProviderError("speech recognition model could not load: " + "; ".join(errors))
+
+    def transcribe(self, samples: np.ndarray, sample_rate: int) -> TranscriptResult:
+        if self._model is None:
+            raise ProviderError("speech model is not loaded")
+        if sample_rate != 16000:
+            from ultron.voice.audio_io import resample
+
+            samples = resample(samples, sample_rate, 16000)
+        began = time.perf_counter()
+        stt = self._settings.stt
+        segments, info = self._model.transcribe(
+            samples,
+            beam_size=stt.beam_size,
+            language=stt.language or None,
+            # Silero VAD (bundled, CPU, milliseconds) trims non-speech inside the
+            # utterance so Whisper is not asked to "hear" words in keyboard noise.
+            vad_filter=True,
+            vad_parameters={"min_silence_duration_ms": 300},
+            condition_on_previous_text=False,
+        )
+        kept: list[str] = []
+        scores: list[float] = []
+        for segment in segments:
+            text = segment.text.strip()
+            no_speech = getattr(segment, "no_speech_prob", 0.0) or 0.0
+            logprob = getattr(segment, "avg_logprob", 0.0) or 0.0
+            if not text or no_speech > stt.max_no_speech_prob:
+                log.debug("dropped %r (no_speech=%.2f, logprob=%.2f)", text, no_speech, logprob)
+                continue
+            kept.append(text)
+            scores.append(math.exp(min(0.0, logprob)))
+        confidence = sum(scores) / len(scores) if scores else 0.0
+        return TranscriptResult(
+            text=" ".join(kept),
+            language=getattr(info, "language", "") or "",
+            confidence=confidence,
+            seconds=time.perf_counter() - began,
+        )
+
+    def describe(self) -> str:
+        return f"faster-whisper {self._settings.stt.model} on {self.device}/{self.compute_type}"
+
+
+def build_stt(settings: Settings) -> STTProvider | None:
+    if settings.stt.provider == "none":
+        return None
+    return FasterWhisperSTT(settings)
+
+
+class Transcriber:
+    """Runs the STT provider on its own thread; the model loads in the background."""
+
+    name = "transcriber"
+
+    def __init__(
+        self,
+        bus: EventBus,
+        provider: STTProvider | None,
+        min_confidence: float = 0.0,
+        debug_dir: Path | None = None,
+    ) -> None:
+        self._bus = bus
+        self._provider = provider
+        self._min_confidence = min_confidence
+        self._debug_dir = debug_dir
+        self._inbox: queue.Queue[AudioSegment | object] = queue.Queue()
+        self._thread: threading.Thread | None = None
+        self._unsubscribe: Callable[[], None] | None = None
+        self.ready = threading.Event()
+        self.failed = ""
+
+    def start(self) -> None:
+        if self._provider is None:
+            self._bus.publish(
+                Activity(kind="stt", message="speech recognition disabled", status="skipped")
+            )
+            return
+        self._unsubscribe = self._bus.subscribe(AudioSegment, self._inbox.put)
+        self._thread = threading.Thread(target=self._run, name="transcriber", daemon=True)
+        self._thread.start()
+
+    def stop(self, timeout: float) -> None:
+        if self._unsubscribe:
+            self._unsubscribe()
+            self._unsubscribe = None
+        self._inbox.put(_STOP)
+        if self._thread is not None:
+            self._thread.join(timeout)
+            if self._thread.is_alive():
+                raise ServiceError("transcriber did not stop in time")
+
+    def _run(self) -> None:
+        assert self._provider is not None
+        self._bus.publish(Activity(kind="stt", message="loading speech model…", status="running"))
+        try:
+            self._provider.load()
+        except Exception as exc:  # noqa: BLE001
+            self.failed = str(exc)
+            log.exception("speech model failed to load")
+            self._bus.publish(ErrorEvent(message=str(exc), source="stt"))
+            self._bus.publish(
+                Activity(kind="stt", message="speech model unavailable", status="failed")
+            )
+            self._drain_until_stop()
+            return
+        self.ready.set()
+        self._bus.publish(Activity(kind="stt", message=f"ready: {self._provider.describe()}"))
+
+        while True:
+            item = self._inbox.get()
+            if item is _STOP:
+                return
+            assert isinstance(item, AudioSegment)
+            self._handle(item)
+
+    def _drain_until_stop(self) -> None:
+        while self._inbox.get() is not _STOP:
+            pass
+
+    def _handle(self, segment: AudioSegment) -> None:
+        assert self._provider is not None
+        saved = self._save(segment)
+        try:
+            result = self._provider.transcribe(segment.samples, segment.sample_rate)
+        except Exception as exc:  # noqa: BLE001
+            log.exception("transcription failed")
+            self._bus.publish(ErrorEvent(message=f"transcription failed: {exc}", source="stt"))
+            return
+        log.info(
+            "heard %r (%s, %.0f%% , %.2fs audio in %.2fs)%s",
+            result.text,
+            result.language,
+            (result.confidence or 0) * 100,
+            segment.duration_s,
+            result.seconds,
+            f" [{saved.name}]" if saved else "",
+        )
+        text = result.text.strip()
+        if not text:
+            return
+        minimum = self._min_confidence
+        if result.confidence is not None and result.confidence < minimum:
+            log.info("ignored %r: confidence %.2f < %.2f", text, result.confidence, minimum)
+            self._bus.publish(
+                Activity(kind="stt", message=f"unsure, ignored: {text!r}", status="skipped")
+            )
+            return
+        self._bus.publish(
+            Transcript(text=text, language=result.language, confidence=result.confidence)
+        )
+        self._bus.publish(TextInput(text=text, source="voice"))
+
+    def _save(self, segment: AudioSegment) -> Path | None:
+        """Write the utterance as 16-bit WAV when `voice.save_segments` is on."""
+        if self._debug_dir is None:
+            return None
+        try:
+            self._debug_dir.mkdir(parents=True, exist_ok=True)
+            path = self._debug_dir / time.strftime("%Y%m%d-%H%M%S.wav")
+            pcm = (np.clip(segment.samples, -1.0, 1.0) * 32767).astype(np.int16)
+            with wave.open(str(path), "wb") as w:
+                w.setnchannels(1)
+                w.setsampwidth(2)
+                w.setframerate(segment.sample_rate)
+                w.writeframes(pcm.tobytes())
+            return path
+        except OSError:
+            log.exception("could not save debug audio")
+            return None

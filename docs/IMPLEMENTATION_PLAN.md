@@ -45,12 +45,22 @@ venv installs its own pinned copies.
 | 8 | Polish + reliability: UI refinements, audio visualiser, accessible controls, profiling (CPU/RAM/GPU/latency), startup/shutdown leak fixes, run on target hardware | 7 | Start → use → Stop → Start again ×5 with no leaked mic/camera/thread (checked programmatically); profile numbers in TESTING.md |
 | 9 | Packaging: reproducible setup, config validation, lint + tests in one command, PyInstaller notes, release checklist, known limitations | 8 | Fresh clone + README steps launch the app |
 
-## 2. Phase 1 in detail (next task after approval)
+### Status
+
+| Phase | State | Commit |
+|---|---|---|
+| 0 | Done | docs only |
+| 1 | Done, acceptance verified (`TESTING.md`) | `caf65e2` |
+| 2 | Done, acceptance verified with a live speaker; Hindi quality and no-GPU machine not yet verified | this commit |
+| 3 | Next | — |
+
+## 2. Phase 1 in detail (done)
 
 1. `uv venv --python 3.11 .venv` and `pyproject.toml` with dependency groups:
    - core: `eel`, `pydantic`, `pydantic-settings`, `tomli`/stdlib `tomllib`, `winotify`,
      `psutil`, `rich` (console), `colorlog` or stdlib formatter
-   - voice (Phase 2): `faster-whisper`, `sounddevice`, `numpy`, `edge-tts`, `pyttsx3`
+   - voice (Phase 2): `faster-whisper`, `sounddevice`, `numpy`, `edge-tts`, `pyttsx3`,
+     `miniaudio` (decode Edge MP3 / SAPI WAV for playback through sounddevice)
    - tools (Phase 3): `playwright`, `pyautogui`, `pycaw`, `comtypes`, `wmi`, `requests`
    - llm (Phase 4): `ollama`, `httpx`
    - dev: `pytest`, `pytest-asyncio`, `ruff`, `mypy`
@@ -72,7 +82,7 @@ venv installs its own pinned copies.
 
 | Risk | Likelihood | Impact | Mitigation |
 |---|---|---|---|
-| `ctranslate2` GPU kernels for Blackwell (`sm_120`) missing or slow | Medium | STT latency | Measure in Phase 2; CPU `base`/`small` int8 is the acceptance baseline; GPU is an optimisation |
+| `ctranslate2` GPU kernels for Blackwell (`sm_120`) missing or slow | ~~Medium~~ Resolved | STT latency | Measured in Phase 2: `small` on cuda/float16 loads in 1.3 s and transcribes 2–4 s utterances in 0.3–1.0 s; CPU int8 fallback ≈3 s (TESTING.md) |
 | 8 GB VRAM shared by Whisper + LLM (+ VLM later) | High | OOM / swapping | Load models lazily, unload idle ones, pick ≤4B chat models, record `nvidia-smi` numbers per phase |
 | Eel's bundled Chromium window vs. Edge WebView2 availability | Low | UI fails to open | Eel `mode='chrome'` first, `mode='edge'` fallback, `mode=None` + system browser as last resort |
 | Playwright Chromium download (~150 MB) and Smart App Control | Low–Medium | Browser tools blocked | Playwright ships signed binaries; verified in Phase 3 before building on it |

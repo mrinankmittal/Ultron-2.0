@@ -10,6 +10,9 @@ Only results that were actually executed are recorded here, with the command and
 .\.venv\Scripts\python.exe -m ruff format --check ultron tests
 .\.venv\Scripts\python.exe -m mypy            # types
 .\.venv\Scripts\python.exe -m ultron --check  # machine diagnostics
+
+# Real speech model round trip (downloads/uses the model in <data_dir>\models, a few seconds):
+$env:ULTRON_INTEGRATION = "1"; .\.venv\Scripts\python.exe -m pytest tests/integration -s
 ```
 
 ## Phase 1 — 2026-10-23
@@ -94,3 +97,98 @@ ULTRON; this is recorded so it is not mistaken for an application bug later.
 - Edge fallback when Chrome is absent (Chrome is installed on this machine).
 - `ui.mode = "edge"` directly.
 - Behaviour when port 8765 is already taken (code path exists, error message untested).
+
+## Phase 2 — Voice I/O — 2026-10-23
+
+Dependencies installed into `.venv` with `uv pip install -e ".[voice,dev]"` (versions from
+`uv pip list`): faster-whisper 1.2.1, ctranslate2 4.8.3, onnxruntime 1.31.0 (Silero VAD),
+sounddevice 0.5.6, numpy 2.4.6, edge-tts 7.3.1, pyttsx3 2.99, miniaudio 1.71. The Windows
+`ctranslate2` wheel bundles `cudnn64_9.dll` and a static cuBLAS, so the GPU path needs
+only the NVIDIA driver — no CUDA toolkit and no `nvidia-*` pip packages. Nothing was
+installed globally. `requirements-lock.txt` was regenerated with
+`uv pip compile pyproject.toml --extra voice --extra dev` and matches the environment.
+
+### Automated
+
+| Command | Result |
+|---|---|
+| `python -m pytest` | **61 passed, 1 skipped** in ~2 s (the skip is the opt-in integration test) |
+| `ULTRON_INTEGRATION=1 python -m pytest tests/integration -s` | **1 passed**: SAPI-spoken "Ultron, open YouTube and play some music please." → faster-whisper small on cuda/float16 → exact text, 0.64–1.00 s |
+| `python -m ruff check .` / `ruff format` | All checks passed / 35 files unchanged |
+| `python -m mypy` | Success: no issues found in 22 source files |
+
+New test modules:
+
+- `tests/test_audio_io.py` — `resample` length/dtype, `rms`, `Segmenter` calibration then
+  one utterance, fixed-threshold blip rejection, `max_utterance_s` cut, level tracking,
+  **frames are copied out of a reused driver buffer** (regression for the bug below),
+  `AudioPlayer.envelope` normalisation, WAV decode through miniaudio.
+- `tests/test_stt.py` — fake provider: segment → `Transcript` + `TextInput(source="voice")`,
+  blank text dropped, low-confidence utterance ignored with a "skipped" activity, load
+  failure → `ErrorEvent` and clean stop, `save_segments` writes a 16 kHz WAV, `provider=none`.
+- `tests/test_tts.py` — first provider used and `SpeechLevel` stream ends at 0.0, fallback
+  on `ProviderError`, offline skips Edge, all-fail → `False` + activity, disabled speaker,
+  `build_tts` honours `auto|sapi|none`.
+- `tests/test_assistant.py` — reply spoken with thinking → speaking → idle, listening
+  changes the resting state (… → speaking → listening), `SpeakRequest` shown and spoken,
+  `stop()` cancels speech.
+
+### Hardware probes (actual numbers, this machine)
+
+| Probe | Result |
+|---|---|
+| Default input device | Microphone Array (AMD Audio Device), 16 kHz accepted directly, 11 input devices listed by `--check` |
+| faster-whisper `small`, first load | cuda/float16: 145 s (model download ~460 MB), transcribe 2.90 s cold / 0.48 s warm |
+| faster-whisper `small`, cached | cuda/float16 loads in **1.2–1.4 s**; 2–4 s utterances transcribe in **0.3–1.0 s** |
+| faster-whisper `small` on CPU int8 | load 1.4 s, transcribe 3.1–3.4 s for a 3 s utterance (fallback path, works) |
+| VRAM (`nvidia-smi` via `--check`) | 120 MiB idle → 758 MiB with `small` float16 loaded (≈ 640 MB for the model) |
+| Edge TTS (`en-US-EricNeural`) | 1.2–2.4 s to synthesise a one-sentence reply (network bound) |
+| Windows SAPI (offline) | 3.2 s WAV for one sentence, synthesised in well under a second |
+| Voice round trip (end of speech → reply starts) | ≈ 0.7 s STT + 1.2–2.4 s TTS ≈ **2–3 s** |
+
+### Manual end-to-end (Phase 2 acceptance)
+
+Server launched with `python -m ultron --no-window --port 8791 --log-level DEBUG`, panel in
+a browser, user at the machine.
+
+| Step | Expected | Observed |
+|---|---|---|
+| Start | Greeting shown **and spoken**; `stt ready: faster-whisper small on cuda/float16` in the activity feed | Yes; `thinking -> speaking -> idle`, `edge synthesized 14400 bytes in 2.00s` |
+| Click **Mic** (or the orb) | Button turns green "Mic on", badge LISTENING, `mic listening on Microphone Array` activity | Yes (screenshot) |
+| Speak "What are you capable of?" | Transcript, reply shown and spoken, mic muted while speaking, back to LISTENING | Yes: `heard 'What are you capable of?' (en, 69%, 1.98s audio in 0.71s)` → `listening -> thinking -> speaking -> listening` |
+| Speak "Who are you?" | Same | Yes, 51 %, 0.61 s |
+| Speak in Hindi | Detected as `hi`, transcript shown | Detected `hi` (54 %); the `small` model's Hindi text was garbled — see "Not verified" |
+| Sit quietly for 3 min with the mic on | No phantom replies | Yes: zero utterances emitted |
+| Play speech through the laptop speakers | — | Mic hears energy but Whisper finds no speech (`no_speech_prob` 0.69): the AMD audio DSP cancels its own output. Loopback is not a valid mic test on this machine; a human voice is. |
+| `voice.input_device = "NoSuchMicrophone"`, click Mic | Error in the feed, assistant keeps running | Yes: `ErrorEvent` + `mic could not start: no input device matches …`, `set_listening` returns `False`, clean stop |
+| `tts.provider = "sapi"` (offline voice) | Greeting and reply spoken with the Windows voice | Yes: `voices: sapi`, 165 level events, settles at 0.0 |
+| **Stop** while listening | Mic released, all six services stop, exit 0 | Yes: `stopped microphone in 0.04s`, `ULTRON stopped cleanly`, port released |
+
+### Bugs found and fixed during verification
+
+- **Captured utterances were silence.** `Segmenter` stored the frame arrays the PortAudio
+  callback handed it; those are views into a buffer the driver reuses, so by the time an
+  utterance was assembled it was zeros/garbage (`rms=0.0000` in the log for 2–12 s
+  "utterances"). Frames are now copied on retention. `test_segmenter_copies_frames_from_a_reused_buffer`
+  fails on the old code and passes on the new.
+- **Noise became words.** Whisper turns keyboard clicks and room noise into "you", "Thank
+  you." or Welsh. Measured on saved segments: genuine speech has `no_speech_prob` ≤ 0.25,
+  phantoms ≥ 0.45, while `avg_logprob` does *not* separate them (a genuine "Open YouTube."
+  scores −0.78, a phantom −0.69). Defaults are therefore `stt.max_no_speech_prob = 0.35`
+  (segment-level, the real filter) and `stt.min_confidence = 0.3` (utterance-level floor),
+  plus faster-whisper's bundled Silero VAD. With these, 3 minutes of quiet produced nothing.
+- `miniaudio.decode` silently resampled everything to 44.1 kHz; playback rate is now
+  explicit (`AudioPlayer.PLAYBACK_RATE = 48000`).
+- `httpcore2`/`httpx2`/`faster_whisper` debug logging drowned the application log at
+  `--log-level DEBUG`; silenced to WARNING.
+
+### Not verified yet
+
+- Hindi recognition quality. Language detection works; the `small` model's Hindi transcript
+  of one utterance was garbled. Try `stt.model = "medium"` or `stt.language = "hi"` when
+  Hindi commands are tested properly in Phase 3.
+- Speech recognition without a GPU driver (only the cuda→cpu fallback *code path* was run
+  by forcing `stt.device = "cpu"` in the probe; a machine with no CUDA was not available).
+- Edge TTS failing mid-session (online→offline switch) falls to SAPI by code path and unit
+  test, not by pulling the cable.
+- `voice.auto_listen = true` and `listen_timeout_s` on real hardware.

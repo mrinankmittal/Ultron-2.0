@@ -12,6 +12,9 @@
   const form = $("input-form");
   const input = $("text-input");
   const stopBtn = $("stop-btn");
+  const micBtn = $("mic-btn");
+  const orbCanvas = $("orb");
+  let listening = false;
 
   const orb = new window.UltronOrb($("orb"));
   const LABELS = {
@@ -38,8 +41,23 @@
     if (state === "stopping") {
       input.disabled = true;
       stopBtn.disabled = true;
+      micBtn.disabled = true;
       setTimeout(() => window.close(), 300);
     }
+  }
+
+  function setListening(on) {
+    listening = !!on;
+    micBtn.setAttribute("aria-pressed", listening ? "true" : "false");
+    micBtn.textContent = listening ? "Mic on" : "Mic off";
+    if (!listening) orb.setMicLevel(0);
+  }
+
+  function toggleMic() {
+    if (micBtn.disabled) return;
+    eel.set_listening(!listening)((ok) => {
+      if (ok === false && !listening) showError("The microphone could not be started. See the activity feed.");
+    });
   }
 
   function addActivity(item) {
@@ -95,6 +113,12 @@
   eel.expose(on_level);
   function on_level(level) { orb.setLevel(level); }
 
+  eel.expose(on_mic_level);
+  function on_mic_level(level) { orb.setMicLevel(level); }
+
+  eel.expose(on_listening);
+  function on_listening(payload) { setListening(payload && payload.on); }
+
   eel.expose(on_error);
   function on_error(payload) {
     showError((payload.source ? payload.source + ": " : "") + payload.message);
@@ -117,6 +141,9 @@
     eel.request_stop()();
   });
 
+  micBtn.addEventListener("click", toggleMic);
+  orbCanvas.addEventListener("click", toggleMic);
+
   // ----- Boot ---------------------------------------------------------------------
   function markConnection(ok) {
     conn.textContent = ok ? "connected" : "disconnected";
@@ -128,6 +155,8 @@
       markConnection(true);
       document.title = `${snap.name} ${snap.version}`;
       setState(snap.state);
+      setListening(snap.listening);
+      micBtn.disabled = !snap.mic_available;
       renderSystem(Object.assign({ version: snap.version }, snap.system));
       (snap.activity || []).forEach(addActivity);
       const replies = snap.replies || [];

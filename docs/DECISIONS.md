@@ -75,3 +75,44 @@ window → Eel `close_callback` → one-second grace (a page refresh also drops 
 `Assistant.handle()` replies “Command handling arrives in Phase 3” instead of guessing.
 Reason: engineering rule 12 (no placeholders disguised as features). The state machine,
 threading and UI plumbing are what Phase 1 delivers.
+
+## D-011 faster-whisper `small`, GPU first, CPU int8 fallback (Phase 2)
+
+Chosen: `faster-whisper` with `device = "auto"` meaning try `cuda/float16`, then
+`cpu/int8`; model files cached in `<data_dir>\models`. Considered: Windows Speech
+Recognition (online, English-centric), Vosk (weaker Hindi), whisper.cpp bindings.
+Reason: measured on this machine — 1.3 s load and 0.3–1.0 s per utterance on the RTX 5060;
+the CPU path still answers in ~3 s, so the assistant works without a GPU driver.
+`small` is the default because Hindi needs more than `base`; `medium` is one config line
+away if Hindi quality matters more than latency.
+
+## D-012 Energy gate + Whisper's own no-speech score, not a custom VAD
+
+Chosen: a cheap RMS gate (`Segmenter`) decides *when* an utterance ends, faster-whisper's
+bundled Silero VAD trims non-speech inside it, and segments with
+`no_speech_prob > stt.max_no_speech_prob` are discarded. Considered: running Silero/WebRTC
+VAD ourselves in the audio callback. Reason: the gate is deliberately permissive (false
+triggers cost one GPU call, ~0.3 s) and the discriminating signal comes from the model that
+is running anyway. Thresholds were set from measured segments (`TESTING.md`), not guessed.
+
+## D-013 Half-duplex voice: the mic is muted while ULTRON speaks
+
+Chosen: `Microphone` drops frames while the state is THINKING/SPEAKING/STOPPING. Considered:
+acoustic echo cancellation, barge-in. Reason: no AEC in the stack (and the laptop DSP already
+suppresses its own output), so self-hearing would be the main source of phantom commands.
+Barge-in can come later with a wake word (Phase 8).
+
+## D-014 Edge neural voice online, Windows SAPI offline, both played through sounddevice
+
+Chosen: `tts.provider = "auto"` = `edge-tts` when online, `pyttsx3`/SAPI otherwise, with
+a `ProviderError` fallback between them; audio decoded by `miniaudio` and played by
+`sounddevice` so the same `SpeechLevel` envelope drives the orb for both. Considered:
+Piper/Kokoro (local neural, extra model downloads; candidates for Phase 8), `pyttsx3`
+speaking directly (no level data, blocks the COM thread). Reason: good voice quality
+online, always-works voice offline, one playback path to cancel on Stop.
+
+## D-015 Debug audio capture is opt-in and local
+
+`voice.save_segments` writes detected utterances to `<data_dir>\debug_audio`. Off by
+default, never uploaded, documented in the user guide. It exists because the two Phase 2
+bugs above were only diagnosable from the actual captured audio.

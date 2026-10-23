@@ -21,6 +21,7 @@ voice = [
     "numpy>=1.26",
     "edge-tts>=7.0",
     "pyttsx3>=2.90",
+    "miniaudio>=1.59",
 ]
 # Phase 3
 tools = [

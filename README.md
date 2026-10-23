@@ -5,9 +5,11 @@ futuristic control panel. Inspired by the NetHyTech "Jarvis" series and rebuilt 
 ground up with a service architecture, typed tools, local-first AI, and explicit safety
 controls.
 
-Current phase: **1 - Project foundation**. The panel opens, configuration loads, the state
-machine and event bus work, and `python -m ultron --check` reports what this machine can
-do. Voice (Phase 2) and commands (Phase 3) follow. See `docs/IMPLEMENTATION_PLAN.md`.
+Current phase: **2 - Voice I/O**. The panel opens, ULTRON greets you by voice, and with the
+microphone on it transcribes what you say (faster-whisper, GPU or CPU) and answers aloud
+(Edge neural voice online, Windows voice offline). There is no command router yet: every
+command is acknowledged with "Command handling arrives in Phase 3". See
+`docs/IMPLEMENTATION_PLAN.md`.
 
 ## Requirements
 
@@ -22,17 +24,21 @@ do. Voice (Phase 2) and commands (Phase 3) follow. See `docs/IMPLEMENTATION_PLAN
 ```powershell
 cd "d:\Desktop\Ultron 2.0"
 uv venv --python 3.11 .venv
-uv pip install -e ".[dev]"
+uv pip install -e ".[voice,dev]"
 ```
 
 Without uv:
 
 ```powershell
 py -3.11 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -e ".[dev]"
+.\.venv\Scripts\python.exe -m pip install -e ".[voice,dev]"
 ```
 
-Later phases add optional groups: `.[voice]`, `.[tools]`, `.[llm]`.
+`.[voice]` brings faster-whisper (with CUDA libraries for the GPU path), sounddevice,
+edge-tts, pyttsx3 and miniaudio. The speech model (`small`, ~460 MB) downloads into
+`%LOCALAPPDATA%\Ultron_2.0\models` the first time the assistant starts; later starts load
+it in about a second. Later phases add `.[tools]` and `.[llm]`. For a fully pinned
+environment use `uv pip sync requirements-lock.txt`.
 
 ## Configure
 
@@ -81,6 +87,10 @@ Results that were actually run are recorded in `docs/TESTING.md`.
 | `could not bind 127.0.0.1:8765` | Another program owns the port. Set `ui.port` or `ULTRON_UI__PORT`. |
 | Panel shows "Disconnected" | The Python process stopped. Look at `%LOCALAPPDATA%\Ultron_2.0\logs\ultron.log`. |
 | No toast on start | `assistant.startup_toast = false`, or Windows Focus Assist is on. |
+| Mic button does nothing / "could not start" | `--check` lists input devices; set `voice.input_device` to one of them (index or part of the name). |
+| ULTRON does not hear you | Speak after the orb turns green. If it ignores short phrases, lower `stt.min_confidence`; if it answers to noise, lower `stt.max_no_speech_prob`. `voice.save_segments = true` saves what the mic captured to `<data_dir>\debug_audio` for inspection. |
+| Speech recognition is slow | The log line `whisper small loaded on …` says `cuda` or `cpu`. On CPU use `stt.model = "base"`. |
+| No voice, or a robotic voice | Online: Edge neural voice; offline: the Windows voice. `tts.provider = "sapi"` forces the offline voice; `tts.provider = "none"` mutes. |
 
 ## Documentation
 

@@ -12,7 +12,7 @@ import queue
 import threading
 from collections import deque
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from ultron import __version__
 from ultron.config import Settings
@@ -21,6 +21,8 @@ from ultron.events import (
     Activity,
     ErrorEvent,
     EventBus,
+    ListeningChanged,
+    MicLevel,
     Reply,
     ShutdownRequested,
     SpeechLevel,
@@ -28,6 +30,9 @@ from ultron.events import (
     TextInput,
     Transcript,
 )
+
+if TYPE_CHECKING:
+    from ultron.voice.audio_io import Microphone
 
 log = logging.getLogger(__name__)
 
@@ -42,9 +47,13 @@ _MODE_FALLBACKS: dict[str, tuple[str | None, ...]] = {
 class UIServer:
     name = "ui"
 
-    def __init__(self, settings: Settings, bus: EventBus) -> None:
+    def __init__(
+        self, settings: Settings, bus: EventBus, microphone: Microphone | None = None
+    ) -> None:
         self._settings = settings
         self._bus = bus
+        self._microphone = microphone
+        self.listening = False
         self._outbox: queue.Queue[tuple[str, Any]] = queue.Queue()
         self._unsubscribes: list = []
         self._lock = threading.Lock()
@@ -63,6 +72,8 @@ class UIServer:
             self._bus.subscribe(Reply, self._on_reply),
             self._bus.subscribe(Activity, self._on_activity),
             self._bus.subscribe(SpeechLevel, self._on_level),
+            self._bus.subscribe(MicLevel, self._on_mic_level),
+            self._bus.subscribe(ListeningChanged, self._on_listening),
             self._bus.subscribe(ErrorEvent, self._on_error),
             self._bus.subscribe(ShutdownRequested, self._on_shutdown),
         ]
@@ -130,7 +141,12 @@ class UIServer:
         def get_snapshot() -> dict[str, Any]:
             return server.snapshot()
 
-        for function in (submit_text, request_stop, get_snapshot):
+        def set_listening(on: bool) -> bool:
+            if server._microphone is None:
+                return False
+            return server._microphone.set_listening(bool(on), reason="panel")
+
+        for function in (submit_text, request_stop, get_snapshot, set_listening):
             if function.__name__ not in eel._exposed_functions:
                 eel.expose(function)
 
@@ -156,12 +172,16 @@ class UIServer:
             "name": settings.assistant.name,
             "version": __version__,
             "state": dict(self.last_state),
+            "listening": self.listening,
+            "mic_available": self._microphone is not None,
             "activity": list(self.recent_activity),
             "replies": list(self.recent_replies),
             "system": {
                 "ui_mode": settings.ui.mode,
                 "data_dir": str(settings.paths.data_dir),
                 "languages": ", ".join(settings.assistant.languages),
+                "speech_to_text": f"{settings.stt.provider} {settings.stt.model}".strip(),
+                "text_to_speech": settings.tts.provider,
                 "config": str(settings.source_file or "defaults"),
             },
         }
@@ -194,6 +214,13 @@ class UIServer:
 
     def _on_level(self, event: SpeechLevel) -> None:
         self._push("on_level", max(0.0, min(1.0, event.level)))
+
+    def _on_mic_level(self, event: MicLevel) -> None:
+        self._push("on_mic_level", max(0.0, min(1.0, event.level)))
+
+    def _on_listening(self, event: ListeningChanged) -> None:
+        self.listening = event.on
+        self._push("on_listening", {"on": event.on, "reason": event.reason})
 
     def _on_error(self, event: ErrorEvent) -> None:
         self._push("on_error", {"message": event.message, "source": event.source})

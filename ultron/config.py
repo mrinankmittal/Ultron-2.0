@@ -78,6 +78,46 @@ class AssistantSettings(BaseModel):
     )
 
 
+class VoiceSettings(BaseModel):
+    """Microphone capture and voice-activity detection."""
+
+    auto_listen: bool = False
+    input_device: str = ""  # device index or a substring of its name; "" = system default
+    sample_rate: int = Field(default=16000, ge=8000, le=48000)
+    vad_threshold: float = Field(default=0.0, ge=0.0, le=1.0)  # RMS; 0 = calibrate from noise
+    silence_ms: int = Field(default=700, ge=200, le=3000)
+    min_speech_ms: int = Field(default=300, ge=100, le=2000)
+    max_utterance_s: float = Field(default=15.0, ge=2.0, le=60.0)
+    listen_timeout_s: float = Field(default=0.0, ge=0.0)  # 0 = keep listening
+    # Debug aid: write every detected utterance to <data_dir>/debug_audio/*.wav so VAD and
+    # recognition problems can be inspected. Off by default - it records what the mic hears.
+    save_segments: bool = False
+
+
+class STTSettings(BaseModel):
+    provider: Literal["faster_whisper", "none"] = "faster_whisper"
+    model: str = "small"
+    device: Literal["auto", "cuda", "cpu"] = "auto"
+    compute_type: str = "auto"
+    language: str = ""  # "" = detect per utterance (English / Hindi expected)
+    beam_size: int = Field(default=2, ge=1, le=8)
+    # Whisper's own non-speech probability above which a segment is discarded. Measured on
+    # this machine (docs/TESTING.md): genuine speech <= 0.25, noise phantoms ("Thank you.",
+    # "you") >= 0.45. 0.35 sits between them.
+    max_no_speech_prob: float = Field(default=0.35, ge=0.0, le=1.0)
+    # Mean exp(avg_logprob) of the kept segments; below this the utterance is ignored.
+    # Short genuine commands score as low as 0.45, so this is only a last-resort floor.
+    min_confidence: float = Field(default=0.3, ge=0.0, le=1.0)
+
+
+class TTSSettings(BaseModel):
+    provider: Literal["auto", "edge", "sapi", "none"] = "auto"
+    voice: str = "en-US-EricNeural"
+    rate: str = "+15%"
+    sapi_voice: str = ""  # substring of a Windows voice name; "" = system default
+    output_device: str = ""
+
+
 class LoggingSettings(BaseModel):
     level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
     to_file: bool = True
@@ -97,6 +137,9 @@ class Settings(BaseSettings):
     ui: UISettings = Field(default_factory=UISettings)
     paths: PathsSettings = Field(default_factory=PathsSettings)
     assistant: AssistantSettings = Field(default_factory=AssistantSettings)
+    voice: VoiceSettings = Field(default_factory=VoiceSettings)
+    stt: STTSettings = Field(default_factory=STTSettings)
+    tts: TTSSettings = Field(default_factory=TTSSettings)
     logging: LoggingSettings = Field(default_factory=LoggingSettings)
 
     _source_file: Path | None = PrivateAttr(default=None)

@@ -52,6 +52,14 @@ class Reply(Event):
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
+class SpeakRequest(Event):
+    """Ask the assistant to say something that is not a reply to a command
+    (greeting, reminder). Shown as a reply and spoken if voice output is on."""
+
+    text: str
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
 class Activity(Event):
     """One line in the panel's activity feed."""
 
@@ -65,6 +73,30 @@ class SpeechLevel(Event):
     """Loudness 0..1 of the voice currently playing; drives the orb."""
 
     level: float
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class ListeningChanged(Event):
+    """Microphone capture turned on or off."""
+
+    on: bool
+    reason: str = ""
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class MicLevel(Event):
+    """Loudness 0..1 at the microphone; drives the orb while listening."""
+
+    level: float
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class AudioSegment(Event):
+    """One utterance of float32 mono PCM, ready for speech recognition."""
+
+    samples: Any  # numpy.ndarray[float32]; typed loosely so events.py has no numpy import
+    sample_rate: int
+    duration_s: float
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)

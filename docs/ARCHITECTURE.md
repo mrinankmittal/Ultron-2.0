@@ -91,10 +91,10 @@ Data lives outside the repo tree by default (`%LOCALAPPDATA%\Ultron_2.0\`): `ult
 |---|---|---|---|
 | `app.Supervisor` | main thread | Service list, ordered start/stop, signal handling, Stop button | everything |
 | `ui.server` (Eel) | Eel's own thread + Chromium app window | WebSocket to the page | event bus (subscribe state), assistant (user events) |
-| `voice.audio_io.Microphone` | audio callback thread | `sounddevice.InputStream`, ring buffer, simple energy VAD | emits `AudioSegment` events |
-| `voice.stt` | worker thread (CPU/GPU bound) | `faster_whisper.WhisperModel` | consumes `AudioSegment`, emits `Transcript` |
-| `core.assistant` | asyncio loop in its own thread | the turn state machine | router, orchestrator, tools, tts |
-| `voice.tts` | worker thread | synthesis + playback, cancellation flag | emits `SpeechLevel` (for the orb) |
+| `voice.audio_io.Microphone` | PortAudio callback thread | `sounddevice.InputStream`, `Segmenter` (energy gate, noise calibration), half-duplex mute while speaking | emits `MicLevel`, `AudioSegment`, `ListeningChanged` |
+| `voice.stt.Transcriber` | `transcriber` thread (GPU/CPU bound) | `FasterWhisperSTT` (model load, Silero VAD, no-speech filtering) | consumes `AudioSegment`, emits `Transcript` then `TextInput(source="voice")` |
+| `core.assistant.Assistant` | `assistant` thread | the turn state machine, `Speaker` handle | consumes `TextInput`/`SpeakRequest`/`ListeningChanged`, emits `Reply`, `StateChanged`; later: router, orchestrator, tools |
+| `voice.tts.Speaker` | runs on the caller's (assistant) thread; blocking `speak()` | provider chain (Edge → SAPI), `AudioPlayer` (miniaudio decode, sounddevice playback, cancel flag) | emits `SpeechLevel` (for the orb) |
 | `memory.scheduler` | one thread, wakes on `Event.wait(timeout)` | due reminders/alarms | notify, tts |
 | `vision.CameraService` | thread, only while enabled | `cv2.VideoCapture` | emits frames to the VLM tool on request |
 | `tools.registry` | — | tool instances | audit repository |
@@ -174,21 +174,34 @@ Tables (Phase 5 unless noted): `preferences(key, value, updated_at)`,
 Rules: API keys never enter any table or log. A "Data" settings page lists what is stored and
 offers per-table delete. Migrations are plain numbered SQL files applied at startup.
 
-## 7. Voice stack decisions (for Phase 2)
+## 7. Voice stack (implemented in Phase 2)
 
 | Concern | Choice | Why | Fallback |
 |---|---|---|---|
-| Mic capture | `sounddevice` (PortAudio) | Already installed, device enumeration, callback API | `pyaudio` |
-| VAD | energy threshold + silence timeout first; `webrtcvad`/Silero if needed | Simple, measurable | — |
-| STT | `faster-whisper` `small` on GPU (int8/float16), `base` on CPU | Installed for 3.11; handles English + Hindi code-switching; no browser | CPU `base`/`tiny` |
-| TTS online | `edge-tts` (`en-US-EricNeural` was the chosen voice) | Proven on this machine | — |
-| TTS offline | Windows SAPI via `pyttsx3`/`win32com` first; evaluate Piper/Kokoro | Zero setup; Piper gives better quality later | — |
-| Wake word | `openWakeWord` (Phase 7) | Local, no key | push-to-talk always available |
+| Mic capture | `sounddevice` (PortAudio) 30 ms float32 frames at 16 kHz, resampled if the device refuses 16 kHz | Device enumeration, callback API | — |
+| Utterance detection | `Segmenter`: RMS gate (3× measured noise floor, min 0.006), 700 ms silence ends, 300 ms minimum, 15 s cap | Cheap, deterministic, tunable in config | `voice.vad_threshold` fixed value |
+| Noise rejection | faster-whisper's bundled Silero VAD + per-segment `no_speech_prob ≤ 0.35` + utterance confidence ≥ 0.3 | Measured separation between speech and phantoms (TESTING.md) | thresholds in `[stt]` |
+| STT | `faster-whisper` `small`: cuda/float16 → cpu/int8 | 1.3 s load, 0.3–1.0 s per utterance on the RTX 5060; ~3 s on CPU | `stt.device`, `stt.model` |
+| TTS online | `edge-tts` `en-US-EricNeural` +15 % | Natural voice, 1.2–2.4 s per sentence | SAPI |
+| TTS offline | Windows SAPI via `pyttsx3` (`save_to_file` → WAV) | Zero setup, always present | — |
+| Playback | `miniaudio` decode → mono float32 48 kHz → `sounddevice.play`, 50 ms RMS envelope → `SpeechLevel` | One cancellable path for both voices, drives the orb | — |
+| Duplex | Half: mic frames dropped while THINKING/SPEAKING | No AEC in the stack | barge-in later with wake word |
+| Wake word | `openWakeWord` (Phase 8) | Local, no key | the Mic button |
 
-GPU caveat: the RTX 5060 is Blackwell (`sm_120`). Driver reports CUDA 13.1 and `torch 2.12`
-is installed, so recent CUDA wheels exist; `ctranslate2 4.8.1` must be verified against this
-GPU in Phase 2 before committing to GPU inference. CPU inference is the acceptance-criteria
-baseline.
+Voice event flow:
+
+```
+InputStream callback ─► Segmenter ─► AudioSegment ─► Transcriber ─► Transcript
+      │                                                             └► TextInput(voice) ─► Assistant
+      └► MicLevel (≈11/s) ─► UIServer ─► orb                                │
+                                                                            ▼
+                                            Reply ─► UIServer     Speaker.speak() (blocking on the
+                                                                   assistant thread) ─► SpeechLevel ─► orb
+```
+
+GPU status: `ctranslate2 4.8.3` runs on this Blackwell GPU (`sm_120`) with float16; measured
+numbers are in `TESTING.md`. CPU int8 remains the acceptance baseline and is selected
+automatically when CUDA is unavailable.
 
 ## 8. LLM stack decisions (for Phase 4)
 

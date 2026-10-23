@@ -115,12 +115,28 @@ def build(settings: Settings) -> tuple[EventBus, Supervisor, UIServer]:
     from ultron.core.assistant import Assistant
     from ultron.core.startup import StartupService
     from ultron.ui.server import UIServer
+    from ultron.voice.audio_io import Microphone
+    from ultron.voice.stt import Transcriber, build_stt
+    from ultron.voice.tts import Speaker, build_tts
 
     bus = EventBus()
     supervisor = Supervisor(bus)
-    supervisor.add(Assistant(settings, bus))
+    speaker = Speaker(settings, bus, build_tts(settings))
+    microphone = Microphone(settings, bus)
+    supervisor.add(Assistant(settings, bus, speaker=speaker))
+    supervisor.add(speaker)
+    debug_dir = settings.paths.data_dir / "debug_audio" if settings.voice.save_segments else None
+    supervisor.add(
+        Transcriber(
+            bus,
+            build_stt(settings),
+            min_confidence=settings.stt.min_confidence,
+            debug_dir=debug_dir,
+        )
+    )
+    supervisor.add(microphone)
     supervisor.add(StartupService(settings, bus))
-    ui = UIServer(settings, bus)
+    ui = UIServer(settings, bus, microphone=microphone)
     supervisor.add(ui)
     return bus, supervisor, ui
 

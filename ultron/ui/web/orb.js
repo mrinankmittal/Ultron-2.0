@@ -23,6 +23,8 @@
       this.targetColor = COLORS.idle.slice();
       this.level = 0;        // raw voice level 0..1 from Python
       this.smoothLevel = 0;  // attack/release smoothed
+      this.micLevel = 0;     // microphone loudness while listening
+      this.smoothMic = 0;
       this.open = 0;         // 0 idle .. 1 speaking
       this.scale = 1;
       this.rotY = 0;
@@ -66,6 +68,10 @@
       this.level = Math.max(0, Math.min(1, Number(level) || 0));
     }
 
+    setMicLevel(level) {
+      this.micLevel = Math.max(0, Math.min(1, Number(level) || 0));
+    }
+
     frame(now) {
       const dt = Math.min(0.05, (now - this.last) / 1000);
       this.last = now;
@@ -81,6 +87,8 @@
 
       const rate = this.level > this.smoothLevel ? 22 : 9;
       this.smoothLevel += (this.level - this.smoothLevel) * Math.min(1, dt * rate);
+      const micRate = this.micLevel > this.smoothMic ? 18 : 6;
+      this.smoothMic += (this.micLevel - this.smoothMic) * Math.min(1, dt * micRate);
 
       // Speaking: whole-orb swell with the voice (same constants that looked right before).
       const voice = Math.pow(this.smoothLevel, 0.65);
@@ -88,7 +96,7 @@
 
       let ambient = 1;
       if (this.state === "idle") ambient = 1 + Math.sin(t * 0.9) * 0.025;
-      else if (this.state === "listening") ambient = 1 + Math.sin(t * 2.6) * 0.045;
+      else if (this.state === "listening") ambient = 1 + Math.sin(t * 2.6) * 0.03 + this.smoothMic * 0.12;
       else if (this.state === "error") ambient = 0.9;
       else if (this.state === "stopping") ambient = 0.8;
 

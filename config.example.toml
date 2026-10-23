@@ -17,7 +17,7 @@ height = 760
 [assistant]
 name = "Ultron"
 user_title = "Sir"
-# Languages the command phrase tables and (from Phase 2) speech recognition should expect.
+# Languages the command phrase tables and speech recognition should expect.
 languages = ["en", "hi"]
 startup_toast = true
 greetings_online = [
@@ -29,6 +29,50 @@ greetings_offline = [
     "Running offline, {title}. Local systems only.",
     "No internet right now, {title}. I will work with what is on this machine.",
 ]
+
+[voice]
+# Start listening as soon as the panel is up (otherwise click the orb or the Mic button).
+auto_listen = false
+# Microphone: device index, a substring of its name, or "" for the Windows default.
+input_device = ""
+sample_rate = 16000
+# Energy gate for utterance detection (RMS 0..1). 0 = calibrate from the room noise at
+# start (3x the noise floor, never below 0.006). Raise if background noise keeps the orb busy.
+vad_threshold = 0.0
+# How long a pause ends an utterance, how short a sound is ignored, and the hard cap.
+silence_ms = 700
+min_speech_ms = 300
+max_utterance_s = 15.0
+# Turn the mic off after this many quiet seconds (0 = keep listening until toggled).
+listen_timeout_s = 0.0
+# Debug aid: save every detected utterance to <data_dir>/debug_audio/*.wav.
+save_segments = false
+
+[stt]
+# faster_whisper | none
+provider = "faster_whisper"
+# tiny | base | small | medium | large-v3 (downloaded to <data_dir>/models on first use)
+model = "small"
+# auto = try the GPU (CUDA, float16) then fall back to CPU (int8)
+device = "auto"
+compute_type = "auto"
+# "" = detect per utterance; or force e.g. "en" / "hi"
+language = ""
+beam_size = 2
+# Segments Whisper itself rates as probably-not-speech are discarded; utterances whose
+# remaining text is below min_confidence are ignored. Tuned on this machine, see TESTING.md.
+max_no_speech_prob = 0.35
+min_confidence = 0.3
+
+[tts]
+# auto = Microsoft Edge neural voice online, Windows SAPI offline | edge | sapi | none
+provider = "auto"
+voice = "en-US-EricNeural"
+rate = "+15%"
+# Substring of a Windows voice name for the offline fallback, e.g. "David"; "" = default.
+sapi_voice = ""
+# Output device index or name substring; "" = Windows default.
+output_device = ""
 
 [logging]
 level = "INFO"

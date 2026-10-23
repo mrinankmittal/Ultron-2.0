@@ -16,7 +16,7 @@ from pathlib import Path
 
 from ultron import __version__
 from ultron.config import Settings
-from ultron.events import Activity, EventBus, Reply
+from ultron.events import Activity, EventBus, SpeakRequest
 from ultron.integrations.network import is_online
 from ultron.integrations.notify import toast
 
@@ -198,6 +198,6 @@ class StartupService:
             )
         )
         text = self.greeting(self.online)
-        self._bus.publish(Reply(text=text))
+        self._bus.publish(SpeakRequest(text=text))
         if self._settings.assistant.startup_toast:
             toast(self._settings.assistant.name, text)

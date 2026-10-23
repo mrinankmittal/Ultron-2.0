@@ -87,6 +87,17 @@ def setup_logging(settings: Settings) -> Path | None:
         root.addHandler(file_handler)
 
     # Third-party chatter that drowns our own lines.
-    for noisy in ("geventwebsocket", "bottle", "urllib3"):
+    for noisy in (
+        "geventwebsocket",
+        "bottle",
+        "urllib3",
+        "asyncio",
+        "httpcore",
+        "httpcore2",
+        "httpx",
+        "httpx2",
+        "faster_whisper",
+        "numba",
+    ):
         logging.getLogger(noisy).setLevel(logging.WARNING)
     return log_path

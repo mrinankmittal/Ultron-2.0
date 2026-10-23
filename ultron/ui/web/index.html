@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ULTRON 2.0</title>
+  <link rel="stylesheet" href="styles.css">
+  <script type="text/javascript" src="/eel.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">ULTRON <span>2.0</span></div>
+    <div id="state-badge" class="badge idle" aria-live="polite">Idle</div>
+    <div class="spacer"></div>
+    <div id="connection" class="conn" title="Connection to the assistant process">connecting</div>
+    <button id="stop-btn" class="danger" type="button" title="Stop the assistant and close">Stop</button>
+  </header>
+
+  <main class="layout">
+    <section class="stage">
+      <canvas id="orb" aria-label="ULTRON energy core"></canvas>
+      <div class="dialogue">
+        <div id="transcript" class="transcript" aria-live="polite"></div>
+        <div id="reply" class="reply" aria-live="polite"></div>
+      </div>
+    </section>
+
+    <aside class="side">
+      <section class="card">
+        <h2>Activity</h2>
+        <ul id="activity" class="feed"></ul>
+      </section>
+      <section class="card">
+        <h2>History</h2>
+        <ul id="history" class="feed"></ul>
+      </section>
+      <section class="card">
+        <h2>System</h2>
+        <dl id="sysinfo" class="kv"></dl>
+      </section>
+    </aside>
+  </main>
+
+  <footer class="composer">
+    <form id="input-form" autocomplete="off">
+      <input id="text-input" type="text" placeholder="Type a command or question…" aria-label="Command input">
+      <button type="submit">Send</button>
+    </form>
+    <div id="error-bar" class="error-bar" role="alert" hidden></div>
+  </footer>
+
+  <script src="orb.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

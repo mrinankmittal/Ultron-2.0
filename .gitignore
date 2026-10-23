@@ -1,0 +1,32 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+# Environments
+.venv/
+venv/
+.uv-cache/
+
+# Secrets and local configuration
+.env
+config.toml
+
+# Runtime data (lives in %LOCALAPPDATA%\Ultron_2.0 by default, listed here in case it is relocated)
+logs/
+*.db
+*.db-journal
+*.sqlite
+models/
+*.mp3
+*.wav
+
+# Editors / OS
+.vscode/
+.idea/
+Thumbs.db

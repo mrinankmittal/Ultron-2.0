@@ -1,0 +1,37 @@
+# ULTRON 2.0 configuration.
+# Copy to config.toml (same folder, or %LOCALAPPDATA%\Ultron_2.0\config.toml) and edit.
+# Environment variables prefixed ULTRON_ override these values, e.g. ULTRON_UI__PORT=9000.
+
+[ui]
+# chrome | edge | none  (none = serve the panel only and print its URL)
+mode = "chrome"
+host = "127.0.0.1"
+port = 8765
+width = 1120
+height = 760
+
+[paths]
+# Database, logs and models. Defaults to %LOCALAPPDATA%\Ultron_2.0 when omitted.
+# data_dir = "C:/Users/you/AppData/Local/Ultron_2.0"
+
+[assistant]
+name = "Ultron"
+user_title = "Sir"
+# Languages the command phrase tables and (from Phase 2) speech recognition should expect.
+languages = ["en", "hi"]
+startup_toast = true
+greetings_online = [
+    "Systems online. Good to see you, {title}.",
+    "All cores are awake. What are we doing today, {title}?",
+    "Online and ready, {title}.",
+]
+greetings_offline = [
+    "Running offline, {title}. Local systems only.",
+    "No internet right now, {title}. I will work with what is on this machine.",
+]
+
+[logging]
+level = "INFO"
+to_file = true
+max_bytes = 2000000
+backup_count = 3

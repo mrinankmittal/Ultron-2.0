@@ -193,6 +193,7 @@ class Microphone:
         self._last_speech_at = time.monotonic()
         self._unsubscribe: Callable[[], None] | None = None
         self._level_tick = 0
+        self._generation = 0  # bumped on every open/close so stale stream callbacks are ignored
         self.segmenter = Segmenter(
             sample_rate=settings.voice.sample_rate,
             threshold=settings.voice.vad_threshold,
@@ -265,6 +266,8 @@ class Microphone:
         except Exception:  # noqa: BLE001 - fall back to the device's own rate and resample
             self._device_rate = int(info["default_samplerate"])
         self.segmenter.reset()
+        self._generation += 1
+        generation = self._generation
         stream = sd.InputStream(
             device=device,
             samplerate=self._device_rate,
@@ -272,13 +275,30 @@ class Microphone:
             dtype="float32",
             blocksize=int(self._device_rate * _FRAME_MS / 1000),
             callback=self._callback,
+            finished_callback=lambda: self._on_stream_finished(generation),
         )
         stream.start()
         self._stream = stream
         log.info("microphone open: %s @ %d Hz", info["name"], self._device_rate)
         self._bus.publish(Activity(kind="mic", message=f"listening on {info['name']}"))
 
+    def _on_stream_finished(self, generation: int) -> None:
+        """PortAudio tells us the stream went inactive. If we did not close it ourselves,
+        the device was unplugged or taken over: report it and turn listening off."""
+        if generation != self._generation:
+            return  # we closed it on purpose
+        log.error("microphone stream ended unexpectedly (device unplugged or in use)")
+        self._bus.publish(
+            ErrorEvent(message="microphone stopped: device unplugged or in use", source="mic")
+        )
+        self._bus.publish(Activity(kind="mic", message="microphone lost", status="failed"))
+        # Do not call stop()/close() from inside PortAudio's own callback thread.
+        threading.Thread(
+            target=self.set_listening, args=(False, "device lost"), daemon=True
+        ).start()
+
     def _close_stream(self) -> None:
+        self._generation += 1  # anything the old stream reports from now on is expected
         stream, self._stream = self._stream, None
         if stream is not None:
             try:

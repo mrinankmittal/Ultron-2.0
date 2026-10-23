@@ -181,6 +181,8 @@ offers per-table delete. Migrations are plain numbered SQL files applied at star
 | Mic capture | `sounddevice` (PortAudio) 30 ms float32 frames at 16 kHz, resampled if the device refuses 16 kHz | Device enumeration, callback API | — |
 | Utterance detection | `Segmenter`: RMS gate (3× measured noise floor, min 0.006), 700 ms silence ends, 300 ms minimum, 15 s cap | Cheap, deterministic, tunable in config | `voice.vad_threshold` fixed value |
 | Noise rejection | faster-whisper's bundled Silero VAD + per-segment `no_speech_prob ≤ 0.35` + utterance confidence ≥ 0.3 | Measured separation between speech and phantoms (TESTING.md) | thresholds in `[stt]` |
+| Language | `detect_language` restricted to `assistant.languages`; `stt.language` forces one; `hotwords = assistant.name` | Free detection returned Portuguese/Welsh for noise | — |
+| Device loss | PortAudio `finished_callback` → error + listening off, re-enable allowed | Otherwise the panel would say LISTENING forever | — |
 | STT | `faster-whisper` `small`: cuda/float16 → cpu/int8 | 1.3 s load, 0.3–1.0 s per utterance on the RTX 5060; ~3 s on CPU | `stt.device`, `stt.model` |
 | TTS online | `edge-tts` `en-US-EricNeural` +15 % | Natural voice, 1.2–2.4 s per sentence | SAPI |
 | TTS offline | Windows SAPI via `pyttsx3` (`save_to_file` → WAV) | Zero setup, always present | — |

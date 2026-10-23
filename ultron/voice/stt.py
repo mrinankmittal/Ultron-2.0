@@ -104,15 +104,18 @@ class FasterWhisperSTT:
             samples = resample(samples, sample_rate, 16000)
         began = time.perf_counter()
         stt = self._settings.stt
+        language = stt.language or self._pick_language(samples)
         segments, info = self._model.transcribe(
             samples,
             beam_size=stt.beam_size,
-            language=stt.language or None,
+            language=language,
             # Silero VAD (bundled, CPU, milliseconds) trims non-speech inside the
             # utterance so Whisper is not asked to "hear" words in keyboard noise.
             vad_filter=True,
             vad_parameters={"min_silence_duration_ms": 300},
             condition_on_previous_text=False,
+            # Bias decoding towards the assistant's name so "Ultron" is not "all tron".
+            hotwords=self._settings.assistant.name,
         )
         kept: list[str] = []
         scores: list[float] = []
@@ -132,6 +135,39 @@ class FasterWhisperSTT:
             confidence=confidence,
             seconds=time.perf_counter() - began,
         )
+
+    def _pick_language(self, samples: np.ndarray) -> str | None:
+        """Most likely of the *configured* languages (`assistant.languages`).
+
+        Whisper's free detection happily returns Portuguese or Welsh for a cough; the user
+        told us which languages to expect, so only those are candidates. Returns None
+        (free detection) when no language is configured.
+        """
+        allowed = [code.lower() for code in self._settings.assistant.languages]
+        if not allowed:
+            return None
+        if len(allowed) == 1:
+            return allowed[0]
+        try:
+            _, _, all_probs = self._model.detect_language(audio=samples)
+        except Exception as exc:  # noqa: BLE001 - detection is an optimisation, not a gate
+            log.debug("language detection failed, using %s: %s", allowed[0], exc)
+            return allowed[0]
+        probs = dict(all_probs)
+        best = max(allowed, key=lambda code: probs.get(code, 0.0))
+        log.debug(
+            "language: %s (%s)",
+            best,
+            ", ".join(f"{code}={probs.get(code, 0.0):.2f}" for code in allowed),
+        )
+        return best
+
+    def warm_up(self) -> float:
+        """Run one silent second through the model so the first real utterance is not
+        paying for CUDA kernel compilation. Returns the seconds it took."""
+        began = time.perf_counter()
+        self.transcribe(np.zeros(16000, np.float32), 16000)
+        return time.perf_counter() - began
 
     def describe(self) -> str:
         return f"faster-whisper {self._settings.stt.model} on {self.device}/{self.compute_type}"
@@ -199,6 +235,12 @@ class Transcriber:
             )
             self._drain_until_stop()
             return
+        warm_up = getattr(self._provider, "warm_up", None)
+        if callable(warm_up):
+            try:
+                log.info("speech model warmed up in %.2fs", warm_up())
+            except Exception:  # noqa: BLE001 - a failed warm-up only costs latency later
+                log.exception("speech model warm-up failed")
         self.ready.set()
         self._bus.publish(Activity(kind="stt", message=f"ready: {self._provider.describe()}"))
 

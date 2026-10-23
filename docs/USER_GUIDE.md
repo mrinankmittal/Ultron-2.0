@@ -43,8 +43,11 @@ A short toast appears on start (turn it off with `assistant.startup_toast = fals
 What you say is processed on this machine (faster-whisper). The reply voice uses
 Microsoft's Edge neural voice when online and the Windows voice when offline; the text of
 the reply is sent to Microsoft in the online case, nothing else. Short noises are ignored
-("unsure, ignored" in the feed). English and Hindi are detected automatically; Hindi
-accuracy with the default `small` model is limited, see Settings.
+("unsure, ignored" in the feed). Only the languages in `assistant.languages` (default
+English and Hindi) are considered when deciding what you said; Hindi accuracy with the
+default `small` model is limited, see Settings. If the microphone is unplugged or taken
+over by another program, listening turns off with an error in the feed; click **Mic** to
+try again.
 
 ## Commands
 
@@ -83,9 +86,10 @@ variables. Key settings:
 | `tts.voice` / `tts.rate` | Edge voice name and speed | `en-US-EricNeural`, `+15%` |
 | `logging.level` | `DEBUG` … `ERROR` | `INFO` |
 
-Hindi: `small` detects Hindi reliably but transcribes it roughly. `stt.model = "medium"`
-(≈1.5 GB, still fast on the GPU) or `stt.language = "hi"` improves it at the cost of
-English auto-detection.
+Hindi: with `small`, about half of the Hindi test commands came out as rough romanised
+text. `stt.model = "medium"` (≈1.5 GB download, 1–2 s per utterance on this GPU instead
+of under a second) got all six right in testing; `stt.language = "hi"` also helps when you
+only speak Hindi. Numbers are in `docs/TESTING.md`.
 
 ## Safety controls
 

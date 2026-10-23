@@ -116,3 +116,12 @@ online, always-works voice offline, one playback path to cancel on Stop.
 `voice.save_segments` writes detected utterances to `<data_dir>\debug_audio`. Off by
 default, never uploaded, documented in the user guide. It exists because the two Phase 2
 bugs above were only diagnosable from the actual captured audio.
+
+## D-016 Language detection is restricted to the configured languages
+
+Chosen: run Whisper's language detector, then pick the best of `assistant.languages`
+(default `["en", "hi"]`) and transcribe with that language forced. Considered: free
+detection (returned Portuguese for an English remark in the room), always forcing one
+language (breaks Hindi/English switching). Reason: the user has said which languages to
+expect; outside that set, any answer is wrong by definition. Cost: one extra encoder pass
+(~30 ms on the GPU).

@@ -98,6 +98,7 @@ def setup_logging(settings: Settings) -> Path | None:
         "httpx2",
         "faster_whisper",
         "numba",
+        "comtypes",
     ):
         logging.getLogger(noisy).setLevel(logging.WARNING)
     return log_path

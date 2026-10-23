@@ -112,7 +112,7 @@ installed globally. `requirements-lock.txt` was regenerated with
 
 | Command | Result |
 |---|---|
-| `python -m pytest` | **61 passed, 1 skipped** in ~2 s (the skip is the opt-in integration test) |
+| `python -m pytest` | **69 passed, 1 skipped** in ~3 s (the skip is the opt-in integration test) |
 | `ULTRON_INTEGRATION=1 python -m pytest tests/integration -s` | **1 passed**: SAPI-spoken "Ultron, open YouTube and play some music please." → faster-whisper small on cuda/float16 → exact text, 0.64–1.00 s |
 | `python -m ruff check .` / `ruff format` | All checks passed / 35 files unchanged |
 | `python -m mypy` | Success: no issues found in 22 source files |
@@ -123,6 +123,10 @@ New test modules:
   one utterance, fixed-threshold blip rejection, `max_utterance_s` cut, level tracking,
   **frames are copied out of a reused driver buffer** (regression for the bug below),
   `AudioPlayer.envelope` normalisation, WAV decode through miniaudio.
+- `tests/test_microphone.py` — `Microphone` against a fake `sounddevice` module: on/off
+  events and device selection, speech → `AudioSegment`, muted while speaking, device loss →
+  error + listening off + recoverable, intentional close not reported, listen timeout,
+  `auto_listen`, stop while the callback is running.
 - `tests/test_stt.py` — fake provider: segment → `Transcript` + `TextInput(source="voice")`,
   blank text dropped, low-confidence utterance ignored with a "skipped" activity, load
   failure → `ErrorEvent` and clean stop, `save_segments` writes a 16 kHz WAV, `provider=none`.
@@ -182,13 +186,31 @@ a browser, user at the machine.
 - `httpcore2`/`httpx2`/`faster_whisper` debug logging drowned the application log at
   `--log-level DEBUG`; silenced to WARNING.
 
-### Not verified yet
+### Remaining acceptance items, closed 2026-10-23 (second pass)
 
-- Hindi recognition quality. Language detection works; the `small` model's Hindi transcript
-  of one utterance was garbled. Try `stt.model = "medium"` or `stt.language = "hi"` when
-  Hindi commands are tested properly in Phase 3.
-- Speech recognition without a GPU driver (only the cuda→cpu fallback *code path* was run
-  by forcing `stt.device = "cpu"` in the probe; a machine with no CUDA was not available).
-- Edge TTS failing mid-session (online→offline switch) falls to SAPI by code path and unit
-  test, not by pulling the cable.
-- `voice.auto_listen = true` and `listen_timeout_s` on real hardware.
+| Item | How it was exercised | Result |
+|---|---|---|
+| CPU-only recognition through the app | `ULTRON_STT__DEVICE=cpu`, services built by `app.build()`, SAPI sentence published as an `AudioSegment` | `whisper small loaded on cpu/int8 in 1.9s`; exact transcript `'Ultron, open YouTube, and play some music please.'` in **3.07 s**; reply published |
+| Stop while ULTRON is mid-sentence | `Speaker.speak()` of a ~7 s sentence on a thread, `cancel()` after 0.6 s | `speak()` returned **0.23 s** after cancel with `False`; last `SpeechLevel` = 0.0 |
+| Edge TTS fails for real, mid-session | `socket.getaddrinfo` made to fail for hostnames only (IP probes still work, as in a DNS outage / captive portal) | `is_online()` = True, `edge-tts failed: ClientConnectorDNSError … speech.platform.bing.com`, SAPI spoke the sentence, total 2.97 s |
+| Microphone lost while listening | PortAudio's `finished_callback` now handled (`Microphone._on_stream_finished`); fake-stream test `test_device_loss_turns_listening_off_with_an_error` plus `test_intentional_close_is_not_reported_as_loss` | `ErrorEvent` "microphone stopped: device unplugged or in use", activity `microphone lost`, `ListeningChanged(False, "device lost")`, mic can be turned on again. **Not physically tested** — the only microphone here is the built-in array, which cannot be unplugged |
+| `voice.auto_listen = true` on real hardware | `ULTRON_VOICE__AUTO_LISTEN=1` | Mic open before the greeting: `idle -> listening auto_listen`, then `-> thinking -> speaking -> listening` |
+| `voice.listen_timeout_s` on real hardware | `ULTRON_VOICE__LISTEN_TIMEOUT_S=8` | `listening -> idle timeout` once 8 s had passed since the last speech (the mic is muted while ULTRON speaks, so the clock effectively runs from the end of the exchange) |
+| Hindi recognition (`small`) | SAPI *Hemant* Hindi voice, six commands, `assistant.languages = ["en","hi"]` | 3/6 recognised as Hindi and phonetically close (`समे` for `समय`, `क्रूम` for `क्रोम`); 3/6 came out as romanised English (`Avaach Barhow`, `The second Aage Bharhao`). Usable for Hinglish phrase matching in Phase 3, not for dictation |
+| Hindi recognition (`medium`, ~1.5 GB, cuda/float16) | same probe | **6/6 semantically right**: `अभी समे क्या हुआ है।`, `आवाज बर्हाओ`, `नेया टेब कोलो`, `10 सेकंड आगे बढाओ`; two were rendered as English (`Ultron, open YouTube`, `Turn off the Chrome`). 1.0–2.1 s per utterance vs 0.3–0.6 s for `small`. `small` stays the default; `stt.model = "medium"` is the documented Hindi option |
+
+Findings that changed the code in this pass:
+
+- Free language detection returned **Portuguese** (`Tem um trabalho, não?`, 42 %) for room
+  speech. `FasterWhisperSTT._pick_language` now runs `detect_language` and keeps only the
+  configured `assistant.languages`; a single configured language is forced outright.
+- The **first** utterance after start took 3.08 s on the GPU (CUDA kernel compilation), the
+  next 0.67 s. `Transcriber` now warms the model with one silent second after loading.
+- `hotwords=assistant.name` biases decoding towards "Ultron".
+- `comtypes` INFO chatter silenced.
+
+### Still not verified
+
+- Physical microphone loss (see above). The code path is covered by tests with a fake
+  PortAudio stream.
+- A machine with no CUDA driver at all (the CPU path was *forced*, not *fallen back to*).

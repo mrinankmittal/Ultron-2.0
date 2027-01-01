@@ -1,6 +1,6 @@
 # ULTRON 2.0 — Implementation Plan
 
-Phase 0 deliverable. Last updated 2026-10-23.
+Phase 0 deliverable. Last updated 2026-10-24.
 
 ## 0. Current state (repository audit)
 
@@ -19,7 +19,7 @@ Phase 0 deliverable. Last updated 2026-10-23.
 | GPU | NVIDIA GeForce RTX 5060 Laptop, 8151 MiB, driver 592.82, CUDA 13.1 |
 | Python | 3.11.9, 3.12, 3.14 via `py` launcher; uv 0.13.3 also manages 3.11.15 / 3.12.13 |
 | Already in Python 3.11 site-packages | `faster-whisper 1.2.1`, `ctranslate2 4.8.1`, `torch 2.12.0`, `edge-tts 7.2.8`, `mediapipe 0.10.18`, `opencv-contrib-python 4.11`, `sounddevice 0.5.5`, `PyAudio 0.2.14`, `ollama 0.6.2` |
-| Ollama | installed, model `gemma3:1b` present |
+| Ollama | installed, models `qwen3.5:4b` (default) and `gemma3:1b` (smaller fallback) present |
 | Browsers | Google Chrome 156 |
 | Audio | Realtek HD Audio, OMEN Cam & Voice (mic), NVIDIA HD Audio |
 | Camera | HP True Vision FHD Camera |
@@ -52,7 +52,13 @@ venv installs its own pinned copies.
 | 0 | Done | docs only |
 | 1 | Done, acceptance verified (`TESTING.md`) | `caf65e2` |
 | 2 | Done, acceptance verified with a live speaker; Hindi quality and no-GPU machine not yet verified | this commit |
-| 3 | Next | — |
+| 3 | Done, acceptance verified live (`TESTING.md`); Hinglish near-misses fuzzy-matched | not yet committed |
+| 4 | Done, acceptance verified live (`TESTING.md`) | not yet committed |
+| 5 | Done, acceptance verified live (`TESTING.md`) | not yet committed |
+| 6 | Done, acceptance verified live (`TESTING.md`) | not yet committed |
+| 7 | Done, acceptance verified in tests (`TESTING.md`) | not yet committed |
+| 8 | Done, acceptance verified in tests (`TESTING.md`) | not yet committed |
+| 9 | Done, acceptance verified (`TESTING.md`) | not yet committed |
 
 ## 2. Phase 1 in detail (done)
 
@@ -122,8 +128,159 @@ venv installs its own pinned copies.
    transcript or notes; otherwise the plan follows the author's repository and your
    enhancement list.
 
-## 6. Out of scope for now
+## 6. Phase 7 in detail (done)
 
-- Clap detection (replaced by wake word / push-to-talk).
-- Image generation and mobile-camera vision until Phase 7 and only with a spec.
+Each item is a small, testable module. No unofficial scrape APIs. Image generation and
+a phone-camera stream stay deferred.
+
+1. **Wake word (phrase gate).** `voice.wake_word` (default off). Spoken turns wait for
+   `hey`/`ok`/`okay` plus the assistant name, or the name alone. After a hit the gate
+   stays armed until Stop (`voice.wake_hold_s = 0`). A positive hold restores the old
+   expire window. Name-only speaks the startup
+   greeting. Typed
+   panel input is never gated. No OpenWakeWord model.
+2. **Weather.** `get_weather` uses Open-Meteo (no key). Indian states, Union Territories,
+   major cities, and country capitals resolve from a local catalog; any other city is
+   geocoded. `weather across india` / `world weather` speak temperature snapshots.
+   Empty place uses `tools.home_place`. `search for weather in delhi` still opens Google.
+3. **News.** `get_news` reads official publisher RSS (no scrape, no key). `latest news`
+   mixes briefing channels; a channel name (`ndtv news`, `bbc news`) reads that feed;
+   `list news channels` names the catalog. `search for latest news` still opens Google.
+4. **Research.** `research_topic` reads Wikipedia REST summary, then opensearch. Spoken
+   briefing + desktop URL. Not a generic web scrape. `search {site} for {query}` opens
+   that site or app's official search page (YouTube, Amazon, Flipkart, Chrome, Store, …).
+5. **WhatsApp.** `send_whatsapp` opens the desktop chat and presses Enter.
+   `call_whatsapp` opens `whatsapp://call?phone=` and clicks Video (or Voice).
+   A spoken message on a video-call phrase is sent first, then the call starts.
+   Same contact book. No panel confirm. No WhatsApp Web.
+6. **Voices.** Catalogued Edge names: eric, jenny, ryan, sonia, neerja, swara.
+7. **Camera.** Off until `camera on`, the Cam button, or a one-shot `what do you see`.
+   `CameraService.stop` always releases the device. Describe uses local Ollama
+   `vision.vlm_model` (default `moondream`) when pulled. Extra: `.[vision]`
+   (`opencv-python-headless`).
+8. **Gestures.** Detect whenever the camera is on (Cam / `camera on`; `vision.gestures`
+   also opens it at boot). MediaPipe pinch (thumb–index ratio + hysteresis) scales the
+   orb (spread to grow, pinch to shrink, twist the pair to spin). A *quick* pinch-release toggles the mic; a
+   held pinch only resizes, so sizing never keeps opening the microphone. Flick
+   sideways for volume. OpenCV outline is the fallback.
+   Overlay is drawn on the panel preview, not a second `imshow` window. Camera released
+   on stop.
+9. **Workflows.** Exact phrases: `good morning` / `subah ho gai` → local time + weather;
+   `research {query} and note it` → research then `create_note` with `{last}`.
+
+## 7. Phase 8 in detail (done)
+
+Polish on the same stack. No new unofficial APIs.
+
+1. **Audio visualiser.** Mic energy already drives the orb. A 24-bar meter under the
+   orb follows `MicLevel`. Hidden when `prefers-reduced-motion` is set.
+2. **Accessible controls.** Skip link to the command box. `aria-label` on Mic / Cam /
+   Stop. **Alt+M** / **Alt+C**. `/` focuses the input. Confirm dialog traps Tab and
+   still treats Escape as no.
+3. **Wake hint.** When `voice.wake_word` is on and the mic is listening, the panel
+   shows "Say Ultron to wake me" until a turn starts.
+4. **Lifecycle.** `ultron.core.lifecycle` lists leftover worker threads after stop
+   (`assistant`, `gestures`, `transcriber`, …). `run_app` exits 1 if any remain or a
+   service overruns its stop timeout. `python -m ultron --profile` prints RSS / CPU /
+   GPU / workers. `--check` includes a `process` line.
+5. **Cycles.** `tests/test_phase8.py` starts camera + gestures + assistant, stops,
+   and repeats five times. Camera is off and no extra worker threads remain.
+
+## 9. Phase 9 in detail (done)
+
+Packaging on the same stack. No frozen exe as the supported ship path.
+
+1. **Reproducible setup.** `scripts/setup.ps1` creates a Python 3.11 venv, installs
+   `.[voice,tools,llm,rag,vision,media,graph,dev]`, and downloads Playwright Chromium. README
+   install steps no longer hard-code a Desktop path.
+2. **Config validation.** `python -m ultron --validate` prints the effective,
+   non-secret settings, installed extras, and warnings (wake without auto-listen,
+   empty `home_place`, extras missing). Secrets and WhatsApp numbers are omitted.
+   `config.example.toml` is loaded in tests. `--check` also reports an `extras` line.
+3. **One command.** `python -m ultron --verify` (or `scripts/verify.ps1`) runs ruff,
+   format check, pytest, and mypy. Exit 0 only when every step passes.
+4. **PyInstaller.** Notes and a release checklist live in `docs/PACKAGING.md`.
+   A venv plus the setup script is what a fresh clone is expected to run.
+5. **Known limitations.** Same document: Windows 11 / 3.11 only, external Ollama,
+   Hindi STT, phrase wake gate, WhatsApp Desktop English buttons, no official installer.
+
+## 10. Post-phase 9 — deep research (video feature)
+
+Sheryians “Multi-Agent AI Research System” ([P22qI2RnNjA](https://youtu.be/P22qI2RnNjA)).
+Native four-stage tool `deep_research` (Wikipedia + official RSS, Ollama writer and
+critic). No LangChain, Streamlit, Tavily, or open-web scrape. Phrases:
+`deep research {query}`, `full report on {query}`, `… and note it`.
+`research {query}` is unchanged. Design record: `docs/VIDEO_FEATURE_ANALYSIS.md`.
+
+## 11. Post-phase 9 — meeting / video notes (video feature)
+
+Sheryians “AI Video Assistant With RAG” ([xlYJhtL0qbQ](https://youtu.be/xlYJhtL0qbQ)).
+Native `analyze_media` + `ask_meeting` (allowlisted YouTube or local file → existing
+Whisper → Ollama notes → SQLite document index → Report card). No LangChain, Streamlit,
+Chroma, or Mistral. Phrases: `analyze this video {url}`, `summarize this youtube {url}`,
+`analyze this file {path}`, `what did they decide`, `… and note it`.
+Design record: `docs/VIDEO_INTEGRATION_ANALYSIS.md`. Decision: D-027.
+
+## 12. Post-phase 9 — daily water intake (video feature)
+
+Euron “AI Agent for Tracking Daily Water Intake” ([pEiq3sI8dYQ](https://youtu.be/pEiq3sI8dYQ)).
+Native `log_water` / `water_status` on `ultron.db` (migration `003_water.sql`). Rule-based
+status plus optional local `complete()`. No FastAPI, Streamlit, LangChain, or extra
+OpenAI key. Phrases: `I drank 250 ml`, `log 2 glasses of water`, `water status`,
+`maine 2 glass pani piya`. `remind me to drink water in 30 minutes` stays a reminder.
+Design record: `docs/VIDEO_WATER_ANALYSIS.md` and `docs/WATER_INTEGRATION_PLAN.md`.
+Decision: D-028.
+
+## 13. Post-phase 9 — multi-analyst research (video feature)
+
+AI Career Lab “LangGraph FULL Project Research Agent”
+([fPQ-XjVr26E](https://youtu.be/fPQ-XjVr26E)). Native analyst personas on the existing
+`deep_research` tool (Wikipedia + official RSS, one planner `complete()`, writer, critic).
+No LangGraph, LangChain, LangGraph Studio, OpenAI, or Tavily. Phrases:
+`deep research {query}`, `deep research {query} with {n} analysts`, `… and note it`.
+`research {query}` is unchanged. Optional `.[graph]` extra wraps the same stages for
+LangGraph Studio (`python -m ultron --research-studio`) and opt-in LangSmith.
+Design record: `docs/VIDEO_LANGGRAPH_ANALYSIS.md` and `docs/LANGGRAPH_INTEGRATION_PLAN.md`.
+Decisions: D-029, D-030.
+
+## 14. Post-phase 9 — TripMate multi-agent travel (native briefing)
+
+DSwithBappy “LangGraph, MCP, Supervisor, Guardrails & HITL”
+([BM39OouLNsM](https://youtu.be/BM39OouLNsM)). Reopened from C to native **C+**:
+`plan_trip` on the Eel panel (guard, supervisor, Open-Meteo, OpenStreetMap
+airports and hotels, optional Tavily / AviationStack, one local draft, confirm).
+No FastAPI, MCP, Groq, or Postgres. Never books a ticket.
+Phrases: `plan a trip to {place}`, `plan a trip from {origin} to {place}`,
+`plan flights and hotels to {place}`, `… and note it`.
+Design record: `docs/VIDEO_TRIPMATE_HITL_ANALYSIS.md` and
+`docs/TRIPMATE_HITL_INTEGRATION_PLAN.md`.
+Decisions: D-031, D-032.
+
+## 15. Post-phase 9 — TripMate MCP hosting video (analysis only)
+
+DSwithBappy “Full Multi Agent AI App with MCP, Groq, LangGraph, Database & FastAPI”
+([LZAGlCqmhZQ](https://youtu.be/LZAGlCqmhZQ)). Same TripMate product as §14; this
+video teaches MCP servers (Tavily hotels, AviationStack flights, OpenWeather).
+Approved **A** (D-033): vendored
+[entbappy/TripMate-AI-Using-MCP](https://github.com/entbappy/TripMate-AI-Using-MCP)
+as `vendor/tripmate`. `python -m ultron --tripmate` starts FastAPI on `:8000` after
+`.[tripmate]` and Groq / Postgres / Tavily / AviationStack / OpenWeather keys.
+Native `plan_trip` is unchanged.
+Design record: `docs/VIDEO_ANALYSIS.md` and `docs/INTEGRATION_PLAN.md`.
+
+## 16. Logical agent catalog — removed
+
+The D-034 28-role overlay (`list_agents`, `ultron/agents`) was removed at the
+user's request. Research, travel, water, media, and coding tools stay.
+
+## 17. Coding agent
+
+`code_assist` explains, reviews, drafts, writes allowlisted files, or runs
+pytest. Writes stay in the data-dir coding workspace. No unrestricted shell.
+Decision: D-035.
+
+## 18. Out of scope for now
+
+- Clap detection (replaced by the phrase wake gate / push-to-talk).
+- Image generation and mobile-camera vision.
 - Any feature that needs an unofficial or scraped API.

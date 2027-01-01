@@ -13,6 +13,9 @@ from ultron.events import (
     StateChanged,
     TextInput,
 )
+from ultron.llm.orchestrator import Answer, ProposedTool
+from ultron.tools.apps import OpenApplication
+from ultron.tools.registry import Registry
 
 
 class FakeSpeaker:
@@ -29,6 +32,21 @@ class FakeSpeaker:
         self.cancelled = True
 
 
+class FakeAgent:
+    describe = "fake agent"
+
+    def __init__(self) -> None:
+        self.calls: list[str] = []
+        self._outcomes = [
+            ProposedTool("open_application", {"name": "chrome"}, "", 0.0),
+            Answer("Chrome is open.", 0.0),
+        ]
+
+    def ask(self, text, **_kwargs):
+        self.calls.append(text)
+        return self._outcomes.pop(0)
+
+
 def wait_for(bus: EventBus, event_type, timeout: float = 2.0) -> bool:
     done = threading.Event()
     bus.subscribe(event_type, lambda e: done.set())
@@ -38,7 +56,9 @@ def wait_for(bus: EventBus, event_type, timeout: float = 2.0) -> bool:
 def test_text_input_runs_a_turn_off_the_caller_thread(
     settings: Settings, bus: EventBus, recorder: Recorder
 ) -> None:
-    assistant = Assistant(settings, bus)
+    launched: list[str] = []
+    registry = Registry([OpenApplication({"chrome": "chrome"}, launcher=launched.append)])
+    assistant = Assistant(settings, bus, registry=registry)
     done = threading.Event()
     worker_threads: list[str] = []
 
@@ -60,10 +80,11 @@ def test_text_input_runs_a_turn_off_the_caller_thread(
     assert states[-1] == "stopping"
     replies = recorder.of(Reply)
     assert len(replies) == 1
-    assert "open chrome" in replies[0].text  # type: ignore[attr-defined]
-    assert "Phase 3" in replies[0].text  # type: ignore[attr-defined]
+    assert replies[0].text == "Opening chrome."  # type: ignore[attr-defined]
+    assert launched == ["chrome"]
     activity = recorder.of(Activity)
-    assert activity and activity[0].status == "skipped"  # type: ignore[attr-defined]
+    assert activity and activity[-1].kind == "open_application"  # type: ignore[attr-defined]
+    assert activity[-1].status == "ok"  # type: ignore[attr-defined]
 
 
 def test_reply_is_spoken_with_speaking_state(
@@ -135,6 +156,26 @@ def test_blank_input_is_ignored(settings: Settings, bus: EventBus, recorder: Rec
     assistant.handle(TextInput(text="   "))
     assert recorder.of(Reply) == []
     assert assistant.state.state is AssistantState.IDLE
+
+
+def test_agentic_tool_loop_runs_a_bounded_follow_up(settings: Settings, bus: EventBus) -> None:
+    launched: list[str] = []
+    registry = Registry([OpenApplication({"chrome": "chrome"}, launcher=launched.append)])
+    agent = FakeAgent()
+    assistant = Assistant(settings, bus, registry=registry, orchestrator=agent)  # type: ignore[arg-type]
+    replies: list[str] = []
+    bus.subscribe(Reply, lambda event: replies.append(event.text))
+
+    assistant.start()
+    try:
+        assistant.handle(TextInput(text="please perform a custom browser action"))
+    finally:
+        assistant.stop(timeout=2)
+
+    assert launched == ["chrome"]
+    assert replies == ["Chrome is open."]
+    assert len(agent.calls) == 2
+    assert "Tool open_application returned: Opening chrome." in agent.calls[1]
 
 
 def test_stop_is_idempotent_and_fast(settings: Settings, bus: EventBus) -> None:

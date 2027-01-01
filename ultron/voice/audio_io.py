@@ -25,6 +25,7 @@ from ultron.events import (
     ErrorEvent,
     EventBus,
     ListeningChanged,
+    ListenRequested,
     MicLevel,
     StateChanged,
 )
@@ -191,7 +192,7 @@ class Microphone:
         self._muted = False
         self._device_rate = settings.voice.sample_rate
         self._last_speech_at = time.monotonic()
-        self._unsubscribe: Callable[[], None] | None = None
+        self._unsubscribes: list[Callable[[], None]] = []
         self._level_tick = 0
         self._generation = 0  # bumped on every open/close so stale stream callbacks are ignored
         self.segmenter = Segmenter(
@@ -205,14 +206,15 @@ class Microphone:
     # ----- Service -------------------------------------------------------------------
 
     def start(self) -> None:
-        self._unsubscribe = self._bus.subscribe(StateChanged, self._on_state)
-        if self._settings.voice.auto_listen:
-            self.set_listening(True, reason="auto_listen")
+        self._unsubscribes = [
+            self._bus.subscribe(StateChanged, self._on_state),
+            self._bus.subscribe(ListenRequested, self._on_listen_requested),
+        ]
 
     def stop(self, timeout: float) -> None:
-        if self._unsubscribe:
-            self._unsubscribe()
-            self._unsubscribe = None
+        for unsubscribe in self._unsubscribes:
+            unsubscribe()
+        self._unsubscribes.clear()
         self.set_listening(False, reason="shutdown")
 
     # ----- Control -------------------------------------------------------------------
@@ -251,6 +253,9 @@ class Microphone:
 
     def toggle(self) -> bool:
         return self.set_listening(not self._listening, reason="toggle")
+
+    def _on_listen_requested(self, event: ListenRequested) -> None:
+        self.set_listening(event.on, reason=event.reason or "requested")
 
     # ----- Internals -----------------------------------------------------------------
 

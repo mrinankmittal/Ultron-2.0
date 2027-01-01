@@ -216,8 +216,12 @@ def test_listen_timeout_turns_the_mic_off(
 
 
 def test_auto_listen_starts_the_stream(settings: Settings, bus: EventBus, fake_sd) -> None:
+    from ultron.events import ListenRequested
+
     mic = Microphone(with_voice(settings, auto_listen=True, vad_threshold=0.05), bus)
     mic.start()
+    assert mic.listening is False
+    bus.publish(ListenRequested(on=True, reason="auto_listen"))
     assert mic.listening and FakeStream.instances[-1].started
     mic.stop(timeout=1.0)
     assert not mic.listening and FakeStream.instances[-1].closed

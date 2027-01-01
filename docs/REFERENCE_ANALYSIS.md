@@ -173,3 +173,31 @@ Legend — **R**: confirmed in reference (S1 title + S3 code or S4 equivalent). 
 S3 is GPL-3.0. ULTRON 2.0 is being written from scratch against the feature list above, with
 its own code. If any S3 file is ever copied verbatim, the project must carry a compatible
 licence and attribution.
+
+## 8. Orb visual reference (S5)
+
+**Source.** TecTimmy, YouTube Short *"POV: Building JARVIS 2.0 for my PC"*,
+`https://youtu.be/xKlcRGy8JsQ` (30 s, 608x1080, uploaded 2026-05-29). This video is **not**
+in the playlist; the user supplied it separately as the look to copy for the panel orb. It was
+downloaded with `yt-dlp` and inspected frame by frame (contact sheets at 2 fps plus dense
+sampling of the three transitions). Only the orb animation was studied; the video's code is
+not shown and nothing from it was copied.
+
+**Observed states** (times from extracted 720p frames, 2026-10-23):
+
+| Clip time | On-screen cue | Orb appearance |
+|---|---|---|
+| 1.2 s | "HOW" overlay, before the reply | soft cyan **nebula**: white-hot core, fine dust, almost no lines, organic glow |
+| 3.8 s | "thinking.." | hollow **geodesic plexus sphere** — triangular mesh, pinpoint nodes, slow rotation |
+| 5.0–10 s | weather numbers 56 / 52 / 59 | camera **dives into** the same mesh; thin cyan edges fill the frame |
+| 14 s onward | wind map of New England | orb is gone; those frames are not a visual reference |
+
+**Palette.** Single cyan hue (`~#2ad4ff`) with white-hot highlights; no secondary colours. The
+video shows no red/error state, so ULTRON's red error tint and the grey stopping tint are our
+own additions and are documented as such in `DECISIONS.md` D-004.
+
+**What was carried into `ultron/ui/web/orb.js`.** An icosphere (2 subdivisions, 162 vertices,
+triangle edges) for the thinking/speaking mesh; a 900-particle dust cloud + radial glow for
+idle; listening expands the dust; speaking zooms into the mesh. Additive blending and frame
+persistence. Canvas 2D, no Three.js. Public API used by `app.js` (`setState`, `setLevel`,
+`setMicLevel`) is unchanged. Nothing was copied from the video's (unshown) source.

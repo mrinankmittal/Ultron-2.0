@@ -4,45 +4,126 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>ULTRON 2.0</title>
-  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="styles.css?v=holo28">
   <script type="text/javascript" src="/eel.js"></script>
 </head>
 <body>
+  <a class="skip" href="#text-input">Skip to command input</a>
   <header class="topbar">
-    <div class="brand">ULTRON <span>2.0</span></div>
+    <div class="brand">ULTRON <span>2.0</span><small>Sovereign Inner Monologue</small></div>
     <div id="state-badge" class="badge idle" aria-live="polite">Idle</div>
     <div class="spacer"></div>
     <div id="connection" class="conn" title="Connection to the assistant process">connecting</div>
-    <button id="mic-btn" class="mic" type="button" aria-pressed="false" title="Turn the microphone on or off (click the orb does the same)">Mic off</button>
-    <button id="stop-btn" class="danger" type="button" title="Stop the assistant and close">Stop</button>
+    <button id="mic-btn" class="mic" type="button" aria-pressed="false" aria-label="Microphone" title="Microphone (Alt+M). Click the orb does the same.">Mic off</button>
+    <button id="cam-btn" class="cam" type="button" aria-pressed="false" aria-label="Camera" title="Camera (Alt+C). Pinch in the preview to steer the orb.">Cam off</button>
+    <button id="stop-btn" class="danger" type="button" aria-label="Stop Ultron" title="Stop the assistant and close">Stop</button>
   </header>
 
-  <main class="layout">
+  <main class="command">
+    <nav class="os-nav" aria-label="ULTRON">
+      <p class="os-kicker">ULTRON 2.0</p>
+      <p class="os-sub">Sovereign Inner Monologue OS</p>
+      <button class="nav-btn active" type="button" data-view="home">Home</button>
+      <button class="nav-btn" type="button" data-view="agents">Agents</button>
+      <button class="nav-btn" type="button" data-view="workspace">Workspace</button>
+      <button class="nav-btn" type="button" data-view="memory">Memory</button>
+      <button class="nav-btn" type="button" data-view="automation">Automation</button>
+      <button class="nav-btn" type="button" data-view="analytics">Analytics</button>
+      <button class="nav-btn" type="button" data-view="settings">Settings</button>
+    </nav>
     <section class="stage">
-      <canvas id="orb" aria-label="ULTRON energy core"></canvas>
+      <canvas id="orb" aria-label="ULTRON hologram" role="img"></canvas>
+      <p id="wake-hint" class="wake-hint" hidden>Say <kbd>Ultron</kbd> to wake me. Then give a command.</p>
+      <p id="cam-idle" class="cam-idle">Click <strong>Cam on</strong>, then spread, pinch, or twist thumb and index.</p>
+      <div id="cam-preview" class="cam-preview" hidden>
+        <img id="cam-frame" alt="Camera preview">
+        <span id="cam-hint">Hold one hand up</span>
+      </div>
+      <article id="report-card" class="report-card" hidden>
+        <header>
+          <h2>Report</h2>
+          <span id="report-score"></span>
+          <button id="report-close" type="button" aria-label="Hide report">Hide</button>
+        </header>
+        <h3 id="report-title"></h3>
+        <section id="research-graph" class="research-graph" hidden aria-label="Research node graph">
+          <div class="graph-head">
+            <h3 id="research-graph-heading">Research graph</h3>
+            <p id="research-graph-caption" class="graph-caption" aria-live="polite"></p>
+          </div>
+          <div id="research-graph-nodes" class="graph-flow" role="list"></div>
+        </section>
+        <div class="report-scroll">
+          <div id="report-body" class="report-body"></div>
+          <section id="report-critic" class="report-critic" hidden>
+            <h3>Critic</h3>
+            <div id="report-feedback"></div>
+          </section>
+        </div>
+      </article>
       <div class="dialogue">
         <div id="transcript" class="transcript" aria-live="polite"></div>
         <div id="reply" class="reply" aria-live="polite"></div>
       </div>
     </section>
 
-    <aside class="side">
-      <section class="card">
+    <aside class="dash" id="dash">
+      <section class="card glass" id="clock-card" data-views="home">
+        <h2>System clock</h2>
+        <p id="os-date" class="clock-date"></p>
+        <p id="os-time" class="clock-time">--:--:--</p>
+        <p class="clock-meta">Local time on this computer</p>
+      </section>
+      <section class="card glass" id="agents-card" data-views="home agents">
+        <h2>Active agents</h2>
+        <ul id="agent-list" class="agent-list"></ul>
+      </section>
+      <section class="card glass" id="rings-card" data-views="home">
+        <h2>System intelligence</h2>
+        <div class="rings">
+          <div class="ring" id="ring-focus" style="--pct: 20"><span><b>20</b></span><small>Focus</small></div>
+          <div class="ring" id="ring-load" style="--pct: 0"><span><b>0</b></span><small>Queued</small></div>
+          <div class="ring" id="ring-health" style="--pct: 15"><span><b>15</b></span><small>Health</small></div>
+        </div>
+      </section>
+      <section class="card awareness glass" id="awareness" data-views="home agents workspace automation">
+        <h2>Current context</h2>
+        <div id="awareness-chips" class="chips"></div>
+        <p id="awareness-workspace" class="awareness-line">No workspace recorded.</p>
+        <p id="awareness-offer" class="awareness-line" hidden></p>
+        <h3>Notices</h3>
+        <ul id="awareness-notices" class="awareness-list"></ul>
+        <h3>Decisions</h3>
+        <ul id="awareness-decisions" class="awareness-list"></ul>
+      </section>
+      <section class="card glass" id="activity-card" data-views="analytics" hidden>
         <h2>Activity</h2>
         <ul id="activity" class="feed"></ul>
       </section>
-      <section class="card">
+      <section class="card glass" id="history-card" data-views="analytics" hidden>
         <h2>History</h2>
         <ul id="history" class="feed"></ul>
       </section>
-      <section class="card">
+      <section class="card glass" id="system-card" data-views="analytics settings" hidden>
         <h2>System</h2>
         <dl id="sysinfo" class="kv"></dl>
+      </section>
+      <section class="card data-card glass" id="data-card" data-views="memory" hidden>
+        <h2>Data</h2>
+        <p class="hint">Upload a PDF, Word, text or markdown file to index it.</p>
+        <input id="doc-upload" type="file" accept=".pdf,.docx,.txt,.md,.markdown,application/pdf,text/plain,text/markdown" multiple hidden>
+        <ul id="data-tables" class="data-tables"></ul>
+        <ul id="doc-list" class="doc-list" hidden></ul>
       </section>
     </aside>
   </main>
 
-  <footer class="composer">
+  <footer class="voicebar">
+    <div class="voice-readout">
+      <span class="mic-orb" aria-hidden="true"></span>
+      <canvas id="visualiser" class="visualiser" width="360" height="40"></canvas>
+      <p id="voice-status">ULTRON is standing by.</p>
+    </div>
     <form id="input-form" autocomplete="off">
       <input id="text-input" type="text" placeholder="Type a command or question…" aria-label="Command input">
       <button type="submit">Send</button>
@@ -50,7 +131,25 @@
     <div id="error-bar" class="error-bar" role="alert" hidden></div>
   </footer>
 
-  <script src="orb.js"></script>
-  <script src="app.js"></script>
+  <div id="confirm" class="confirm" hidden>
+    <div class="confirm-card" role="alertdialog" aria-modal="true" aria-labelledby="confirm-text">
+      <div class="confirm-kicker">Confirm</div>
+      <p id="confirm-text"></p>
+      <div class="confirm-actions">
+        <button id="confirm-no" type="button">Cancel</button>
+        <button id="confirm-yes" class="danger" type="button">Yes, do it</button>
+      </div>
+    </div>
+  </div>
+
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "./lib/three.module.js"
+    }
+  }
+  </script>
+  <script type="module" src="orb.js?v=holo31"></script>
+  <script defer src="app.js?v=holo26"></script>
 </body>
 </html>

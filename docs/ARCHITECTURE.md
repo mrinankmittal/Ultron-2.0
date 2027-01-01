@@ -1,7 +1,7 @@
 # ULTRON 2.0 — Architecture
 
-Phase 0 proposal. Last updated 2026-10-23. Nothing in this document is implemented yet;
-it is the design the implementation phases will follow once approved.
+Phase 0 proposal, last updated 2026-10-24. Phases 1–4 are implemented along these lines;
+sections marked for a later phase are still the plan.
 
 ## 1. Goals that shape the design
 
@@ -32,58 +32,114 @@ Ultron 2.0/
 │  ├─ events.py                 In-process event bus (typed dataclass events, asyncio.Queue)
 │  ├─ core/
 │  │  ├─ assistant.py           Turn loop: transcript → router → tool/LLM → reply → TTS
+│  │  ├─ confirm.py             ConfirmationGate: ask the panel, default to no
+│  │  ├─ battery.py             BatteryWatch: spoken + toast alert once per discharge
 │  │  ├─ startup.py             Online probe, greeting, boot diagnostics
+│  │  ├─ packaging.py           extras inventory, settings report, ship-file list
+│  │  ├─ verify.py              ruff + format + pytest + mypy (`--verify`)
 │  │  └─ state.py               AssistantState (idle/listening/thinking/speaking/error)
 │  ├─ voice/
 │  │  ├─ audio_io.py            Device listing, mic capture (sounddevice), VAD, playback
 │  │  ├─ stt.py                 STT interface + FasterWhisperSTT (+ optional cloud STT)
 │  │  ├─ tts.py                 TTS interface + EdgeTTS, PiperTTS, SapiTTS
-│  │  └─ wake.py                Wake-word interface + OpenWakeWord (Phase 7)
+│  │  └─ wake.py                Phrase wake gate (name + hold window; typed input never gated)
 │  ├─ router/
-│  │  ├─ intents.py             Intent dataclasses / enums
-│  │  ├─ phrases.py             English + Hinglish phrase tables, longest-match first
-│  │  ├─ router.py              text → Intent | None (deterministic)
-│  │  └─ workflows.py           Multi-step flows (Phase 7)
+│  │  ├─ intents.py             Intent dataclass
+│  │  ├─ phrases.py             English + Hinglish + Devanagari phrase table
+│  │  ├─ hindi.py               Devanagari → Latin transliteration, spelling squash
+│  │  ├─ router.py              text → Intent | None (exact longest-match, then guarded fuzzy)
+│  │  └─ workflows.py           Named multi-step flows (real tools only; `{last}` chaining)
 │  ├─ tools/
-│  │  ├─ base.py                Tool base class: name, ArgsModel (pydantic), permission, timeout
-│  │  ├─ registry.py            Registration, lookup, JSON-schema export for the LLM, plugin discovery
-│  │  ├─ apps.py                open_application (allowlist), close_window
-│  │  ├─ web.py                 open_website, search_web, play_media
-│  │  ├─ browser.py             browser_navigate, browser_extract, tab control (Playwright)
-│  │  ├─ media.py               media_control (play/pause/seek/volume via window-focused keys)
-│  │  ├─ system.py              system_status, set_volume, set_brightness, battery
-│  │  ├─ notes.py               create_note, list_notes, create_reminder, create_task
-│  │  └─ documents.py           search_documents (Phase 6)
+│  │  ├─ base.py                Tool[Args]: name, pydantic Args, Risk, timeout, run()
+│  │  ├─ registry.py            Registration, lookup, JSON-schema export for the LLM
+│  │  ├─ runner.py              One worker thread with a deadline per tool call
+│  │  ├─ factory.py             build_registry(): the real Windows backends
+│  │  ├─ apps.py                open_application (allowlist)
+│  │  ├─ web.py                 open_website, search_web, play_media (user's browser / app)
+│  │  ├─ destinations.py        official search URLs for catalogued sites and apps
+│  │  ├─ browser.py             BrowserSession (Playwright thread), browser_navigate, browser_extract
+│  │  ├─ media.py               media_control (media keys; arrows only when a player is in front)
+│  │  ├─ system.py              system_status
+│  │  ├─ volume.py              set_volume (pycaw)
+│  │  ├─ brightness.py          set_brightness (wmi)
+│  │  ├─ power.py               power_action (lock / abort; shutdown / restart / sleep confirmed)
+│  │  ├─ notes.py               create_note, list_notes, create_reminder, create_task (Phase 5)
+│  │  ├─ documents.py           index_documents, search_documents, list_documents
+│  │  ├─ weather.py             get_weather (Open-Meteo; India/world snapshots)
+│  │  ├─ places.py              Indian states/cities + country capitals
+│  │  ├─ news.py                get_news (official India + world RSS channels)
+│  │  ├─ research.py            research_topic (Wikipedia REST), deep_research
+│  │  ├─ media_intel.py         analyze_media, ask_meeting (YouTube / local recording notes)
+│  │  ├─ water.py               log_water, water_status (daily hydration log)
+│  │  ├─ travel.py              plan_trip (OSM flights + hotels; optional paid search keys)
+│  │  ├─ coding.py              code_assist (explain / review / draft / write / pytest)
+│  │  ├─ whatsapp.py            send_whatsapp / call_whatsapp (Desktop message or video call)
+│  │  ├─ voices.py              list_voices, set_voice
+│  │  ├─ clock.py               local_time
+│  │  └─ vision.py              camera_on, camera_off, describe_scene
+│  ├─ research/
+│  │  ├─ sources.py             Wikipedia + official RSS; URL allowlist
+│  │  ├─ analysts.py            persona parse + fallbacks
+│  │  ├─ pipeline.py            search → read → analysts → write → critic
+│  │  ├─ graph.py               optional LangGraph + Studio factory
+│  │  ├─ tracing.py             opt-in LangSmith
+│  │  └─ studio.py              `ultron --research-studio`
+│  ├─ coding/
+│  │  └─ workspace.py           allowlisted roots; block secrets / .git / .venv
+│  ├─ travel/
+│  │  ├─ sources.py             Wikipedia + Open-Meteo; optional Tavily / AviationStack
+│  │  ├─ pipeline.py            guard → supervisor → specialists → draft → approve
+│  │  └─ nodes.py               panel travel graph
+│  ├─ media_intel/
+│  │  ├─ audio.py               YouTube host allowlist, FFmpeg WAV, optional yt-dlp
+│  │  ├─ transcribe.py          File STT via existing Whisper; optional Sarvam
+│  │  ├─ extract.py             Title / summary / actions / decisions / questions
+│  │  └─ pipeline.py            audio → transcript → notes → index (no LangChain)
 │  ├─ llm/
-│  │  ├─ base.py                LLMProvider interface: chat(), stream(), tool_call()
-│  │  ├─ ollama_provider.py     Local inference
+│  │  ├─ base.py                LLMProvider: chat(), health(); ToolCall / LLMResponse
+│  │  ├─ ollama_provider.py     Local Ollama HTTP client (drops think/tools if rejected)
 │  │  ├─ cloud_provider.py      Optional OpenAI-compatible provider
-│  │  └─ orchestrator.py        Prompt assembly, tool-call validation, retries, timeouts
+│  │  ├─ factory.py             auto/ollama/cloud/none → provider or None
+│  │  └─ orchestrator.py        Prompt, schema list, validate tool calls, retry, offline reply
 │  ├─ memory/
-│  │  ├─ db.py                  SQLite connection, migrations
-│  │  ├─ models.py              Row dataclasses
-│  │  ├─ repositories.py        preferences, conversations, notes, tasks, reminders, audit
-│  │  └─ scheduler.py           Reminder/alarm service (single thread, start/stop)
-│  ├─ rag/                      Phase 6: extract, chunk, embed, retrieve, cite
-│  ├─ vision/                   Phase 7: camera service (explicit on/off), VLM query
+│  │  ├─ db.py                  SQLite connection, numbered SQL migrations
+│  │  ├─ store.py               preferences, conversations, notes, tasks, reminders, water
+│  │  ├─ when.py                spoken clock phrases → fire_at
+│  │  ├─ audit.py               tool audit + secret redaction
+│  │  ├─ scheduler.py           Reminder/alarm service (single thread, start/stop)
+│  │  └─ migrations/            001_memory.sql, 002_rag.sql, 003_water.sql
+│  ├─ rag/
+│  │  ├─ extract.py             PDF / DOCX / TXT / MD → (page, text)
+│  │  ├─ chunk.py               overlapping passages that keep the page number
+│  │  ├─ embed.py               HashEmbedder (default) / optional MiniLM
+│  │  ├─ index.py               SQLite documents + chunks + embeddings
+│  │  └─ cite.py                passage + (file, page) or "no evidence found"
+│  ├─ vision/
+│  │  ├─ camera.py              CameraService: off until enable(); holder refcount; released on stop
+│  │  ├─ hands.py               OpenCV skin-blob + swipe tracker (fallback)
+│  │  ├─ pinch.py               MediaPipe pinch ratio, hysteresis, dashboard overlay
+│  │  └─ gestures.py            Classifies the open camera; steers the orb; pinch / swipe
 │  ├─ integrations/
 │  │  ├─ notify.py              winotify toasts
 │  │  ├─ windows.py             Window enumeration/focus helpers (ctypes), used by media/apps
-│  │  └─ network.py             Online probe
+│  │  ├─ network.py             Online probe
+│  │  └─ http.py                JSON GET helper (User-Agent ULTRON/2.0)
 │  └─ ui/
 │     ├─ server.py              Eel bootstrap, exposes Python functions, pushes state events
-│     └─ web/                   index.html, styles.css, app.js, orb.js (Three.js), assets/
+│     └─ web/                   index.html, styles.css, app.js, orb.js (Canvas 2D icosphere), assets/
 ├─ tests/                       pytest; unit tests per package, no real mic/camera/keys
-├─ docs/                        This folder
+├─ docs/                        This folder (includes PACKAGING.md)
+├─ scripts/                     setup.ps1 (fresh clone), verify.ps1 (lint + tests)
 ├─ config.example.toml          Default settings (checked in)
 ├─ .env.example                 Placeholders only
 ├─ pyproject.toml               Project metadata, dependencies, tool config (ruff, pytest)
+├─ LICENSE                      MIT
 ├─ README.md
 └─ .gitignore
 ```
 
 Data lives outside the repo tree by default (`%LOCALAPPDATA%\Ultron_2.0\`): `ultron.db`,
-`logs/`, `models/`, `documents index/`. Paths are configurable.
+`logs/`, `models/`, `documents/`. Paths are configurable.
 
 ## 3. Runtime components and responsibilities
 
@@ -146,19 +202,25 @@ Key points:
   form, purchase, shell command → **always** confirm in the UI).
 - The LLM receives tool JSON schemas and conversation history. Its output is parsed as a
   structured tool call or plain text. Any attempt to return code is treated as text.
+  Unmatched text goes to the orchestrator. With no model configured, the user still gets
+  an honest "I don't have a command" reply and nothing runs.
+- Confirmation is an event round trip: `ConfirmationRequested` → panel dialog →
+  `ConfirmationAnswer(request_id, accepted)` → `ConfirmationClosed`. The assistant thread
+  waits with a timeout and is released by Stop. Only an answer with the matching id counts.
 
 ## 5. UI
 
 - **Eel** serves `ultron/ui/web/` in a Chromium app window (Edge WebView2 or Chrome, both
   present on this machine).
-- Panel sections: reactive orb (Three.js, inherited concept from the previous iteration),
+- Panel sections: reactive orb (Canvas 2D icosphere plexus; look from TecTimmy's JARVIS short),
   state badge (idle/listening/thinking/speaking), live transcript, assistant reply, activity
   feed (tool runs with status), command history, text input fallback, Stop button, settings
-  (mic device, voice, LLM provider, wake word on/off, camera on/off, data controls).
+  (mic device, voice, LLM provider, wake word in config, camera on/off, data controls).
 - Python → JS: `eel.on_state(json)`, `eel.on_transcript(json)`, `eel.on_level(float)`,
-  `eel.on_activity(json)`, `eel.ask_confirmation(json)`.
-- JS → Python: `eel.submit_text(text)`, `eel.press_mic()`, `eel.stop()`,
-  `eel.confirm(id, ok)`, `eel.update_setting(key, value)`.
+  `eel.on_activity(json)`, `eel.on_camera(json)`, `eel.on_gesture(json)`,
+  `eel.ask_confirmation(json)`.
+- JS → Python: `eel.submit_text(text)`, `eel.set_listening(on)`, `eel.set_camera(on)`,
+  `eel.request_stop()`, `eel.confirm(id, ok)`.
 - The orb's speech swell uses the `SpeechLevel` envelope from TTS, the same idea that was
   verified visually in the previous iteration (scale ≈ 0.78–1.38, camera fixed).
 
@@ -169,10 +231,12 @@ Tables (Phase 5 unless noted): `preferences(key, value, updated_at)`,
 `notes(id, title, body, created_at, updated_at)`, `tasks(id, title, due_at, done_at)`,
 `reminders(id, kind alarm|reminder, fire_at, text, fired_at, cancelled_at)`,
 `contacts(id, name, phone)`, `audit(id, at, tool, args_redacted, status, duration_ms)` (Phase 3),
-`documents` / `chunks` / `embeddings` (Phase 6).
+`documents` / `chunks` / `embeddings` (Phase 6; vectors are float32 blobs, cosine in
+process).
 
-Rules: API keys never enter any table or log. A "Data" settings page lists what is stored and
-offers per-table delete. Migrations are plain numbered SQL files applied at startup.
+Rules: API keys never enter any table or log (`redact` / `redact_text` / `SecretFilter`).
+The Data card lists counts and offers per-table delete. Migrations are numbered SQL files
+applied once at open (`CREATE TABLE IF NOT EXISTS` so an existing audit table survives).
 
 ## 7. Voice stack (implemented in Phase 2)
 
@@ -205,18 +269,27 @@ GPU status: `ctranslate2 4.8.3` runs on this Blackwell GPU (`sm_120`) with float
 numbers are in `TESTING.md`. CPU int8 remains the acceptance baseline and is selected
 automatically when CUDA is unavailable.
 
-## 8. LLM stack decisions (for Phase 4)
+## 8. LLM stack (implemented in Phase 4)
 
-- Ollama is installed with `gemma3:1b`. Phase 4 should pull a tool-capable model that fits
-  in ~5 GB VRAM alongside Whisper `small` (~1 GB) — candidates: `qwen3:4b`, `llama3.2:3b`,
-  `gemma3:4b`. Actual VRAM will be measured with `nvidia-smi` and recorded in
-  `docs/TESTING.md`.
-- `LLMProvider` interface: `chat(messages, tools, timeout) -> Reply | ToolCall`,
-  `health() -> bool`. Ollama's native tool-calling API is preferred over prompt-parsing.
-- Cloud provider is optional, configured by `.env`, and chosen only when the user sets it.
-- LangGraph is deferred until a workflow needs branching state (Phase 7).
+- Default model is Ollama `qwen3.5:4b` (`think=off`, short spoken answers, ~3.3 GB).
+  `gemma3:1b` is the smaller / faster option (`llm.model`). Measured VRAM and latency
+  are in `TESTING.md`.
+- `LLMProvider`: `chat(messages, tools, timeout) -> LLMResponse`, `health() -> HealthReport`.
+  Ollama's native tool-calling API is used when the model accepts it; models that return
+  HTTP 400 for tools are retried without tools and that fact is remembered.
+  `think=off` omits the think field (sending `false` can break Qwen tool calls). An empty
+  Qwen reply is retried once with thinking disabled.
+- The orchestrator is a service. It never runs a tool: a valid `ToolCall` becomes a
+  `ProposedTool` that the assistant dispatches through the same confirm/audit path.
+  Unknown names, non-object args, and pydantic failures are logged and dropped.
+- Routed commands never reach the model. Connection errors retry once; timeouts do not.
+  A dead host produces a spoken offline reply. Stop abandons an in-flight chat.
+- Cloud is optional (`llm.provider = "cloud"` plus `ULTRON_LLM__API_KEY`). Deep research
+  is linear by default. The optional `.[graph]` extra wraps the same stages in LangGraph
+  so LangGraph Studio and LangSmith can inspect them. The Eel panel stays the user UI.
+  LangSmith is off until `research.langsmith` is true and a key is set.
 
-## 9. Browser and desktop automation (for Phase 3)
+## 9. Browser and desktop automation (Phase 3)
 
 - **Playwright** (Chromium, persistent context in `%LOCALAPPDATA%\Ultron_2.0\browser`) for
   navigate/extract/search. It owns its own browser, so hotkeys never hit the wrong window.
@@ -229,14 +302,22 @@ automatically when CUDA is unavailable.
   `[apps]` table: name → exe path or Start-menu name). Unknown names are rejected with a
   reply, never passed to `subprocess`.
 
-## 10. Vision (for Phase 7)
+## 10. Vision (Phase 7)
 
-- Camera is off unless the user turns it on in the UI or asks "what is this" (which turns it
-  on for one capture, shows a camera badge, and releases it).
-- VLM: local via Ollama (`moondream` ~1.7 GB or `llava:7b` ~4.7 GB, mutually exclusive with
-  a larger chat model in VRAM) or cloud. Budget is measured, not assumed.
-- Hand-gesture orb control from the previous iteration is optional and opt-in; it ran
-  MediaPipe on the main thread and worked on this machine.
+- Camera is off unless the user turns it on in the panel, says `camera on`, or asks
+  `what do you see` / `what is this` (one capture, then release). `CameraChanged` drives
+  the Cam badge. `stop()` always releases the device. Holders keep the device open when
+  more than one caller wants it; Cam off / `camera off` force-release every holder.
+- VLM: local Ollama `vision.vlm_model` (default `moondream`). Missing extra or model is a
+  spoken failure, not a crash. Cloud vision is not used.
+- Gesture loop reads frames whenever the camera is on (Cam / `camera on` is the usual
+  opt-in; `vision.gestures` also opens the camera at boot). MediaPipe Hands is preferred:
+  thumb–index pinch ratio with hysteresis scales the orb (spread to grow, pinch to shrink).
+  A quick pinch-release toggles the mic; a held pinch only resizes. The preview
+  shows the sample's fingertip line and dashboard. A still-then-flick swipe changes
+  volume without a spoken turn. OpenCV skin-blob tracking is the fallback if MediaPipe
+  is missing. Camera released on stop. No separate OpenCV window — the panel is the
+  display, so the webcam is not opened twice.
 
 ## 11. Configuration and secrets
 
@@ -245,6 +326,8 @@ automatically when CUDA is unavailable.
 - `.env` for secrets (`OPENAI_API_KEY`, etc.). `.env.example` has placeholders.
 - `ultron.config.Settings` (pydantic-settings) merges toml + env + CLI and validates at
   startup; `python -m ultron --check` prints diagnostics and exits.
+  `--validate` prints the effective non-secret settings and extra inventory.
+  `--verify` runs ruff, format check, pytest, and mypy.
 
 ## 12. Cross-cutting
 

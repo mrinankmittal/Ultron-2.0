@@ -12,10 +12,17 @@ dist/
 .venv/
 venv/
 .uv-cache/
+.langgraph_api/
 
 # Secrets and local configuration
 .env
 config.toml
+
+# Local phase-check fixtures (never ship)
+.phase-check/
+.phase-upload/
+.phase-upload-read/
+.phase6-live/
 
 # Runtime data (lives in %LOCALAPPDATA%\Ultron_2.0 by default, listed here in case it is relocated)
 logs/

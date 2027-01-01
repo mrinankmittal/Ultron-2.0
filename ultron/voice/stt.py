@@ -116,6 +116,10 @@ class FasterWhisperSTT:
             condition_on_previous_text=False,
             # Bias decoding towards the assistant's name so "Ultron" is not "all tron".
             hotwords=self._settings.assistant.name,
+            initial_prompt=(
+                f"{self._settings.assistant.name} search youtube google amazon "
+                "flipkart chrome wikipedia weather news"
+            ),
         )
         kept: list[str] = []
         scores: list[float] = []
@@ -133,6 +137,35 @@ class FasterWhisperSTT:
             text=" ".join(kept),
             language=getattr(info, "language", "") or "",
             confidence=confidence,
+            seconds=time.perf_counter() - began,
+        )
+
+    def transcribe_long(
+        self, samples: np.ndarray, sample_rate: int, *, language: str = "en"
+    ) -> TranscriptResult:
+        """Faster file path: no language detect, beam 1, no command prompt."""
+        if self._model is None:
+            raise ProviderError("speech model is not loaded")
+        if sample_rate != 16000:
+            from ultron.voice.audio_io import resample
+
+            samples = resample(samples, sample_rate, 16000)
+        began = time.perf_counter()
+        kwargs = {
+            "beam_size": 1,
+            "language": language or "en",
+            "vad_filter": True,
+            "vad_parameters": {"min_silence_duration_ms": 500},
+            "condition_on_previous_text": False,
+        }
+        try:
+            segments, info = self._model.transcribe(samples, without_timestamps=True, **kwargs)
+        except TypeError:
+            segments, info = self._model.transcribe(samples, **kwargs)
+        kept = [segment.text.strip() for segment in segments if segment.text.strip()]
+        return TranscriptResult(
+            text=" ".join(kept),
+            language=getattr(info, "language", "") or language,
             seconds=time.perf_counter() - began,
         )
 
@@ -173,9 +206,55 @@ class FasterWhisperSTT:
         return f"faster-whisper {self._settings.stt.model} on {self.device}/{self.compute_type}"
 
 
+class SpeechRecognitionSTT:
+    """Google-backed fallback that does not require PyAV or a local Whisper model."""
+
+    name = "speech_recognition"
+
+    def __init__(self, settings: Settings) -> None:
+        self._settings = settings
+        self._recognizer: Any = None
+
+    def load(self) -> None:
+        import speech_recognition as sr
+
+        self._recognizer = sr.Recognizer()
+        self._recognizer.dynamic_energy_threshold = True
+
+    def transcribe(self, samples: np.ndarray, sample_rate: int) -> TranscriptResult:
+        import speech_recognition as sr
+
+        if self._recognizer is None:
+            raise ProviderError("speech recognizer is not loaded")
+        began = time.perf_counter()
+        mono = np.asarray(samples, dtype=np.float32).reshape(-1)
+        pcm = np.clip(mono, -1.0, 1.0)
+        pcm = (pcm * 32767).astype("<i2")
+        audio = sr.AudioData(pcm.tobytes(), sample_rate, 2)
+        language = self._settings.stt.language or (
+            "en-IN" if "hi" in self._settings.assistant.languages else "en-US"
+        )
+        try:
+            text = self._recognizer.recognize_google(audio, language=language)
+        except sr.UnknownValueError as exc:
+            raise ProviderError("speech recognition could not understand the audio") from exc
+        except sr.RequestError as exc:
+            raise ProviderError(f"speech recognition service failed: {exc}") from exc
+        return TranscriptResult(
+            text=text.strip(),
+            language=language,
+            seconds=time.perf_counter() - began,
+        )
+
+    def describe(self) -> str:
+        return "Google speech recognition (online fallback)"
+
+
 def build_stt(settings: Settings) -> STTProvider | None:
     if settings.stt.provider == "none":
         return None
+    if settings.stt.provider == "speech_recognition":
+        return SpeechRecognitionSTT(settings)
     return FasterWhisperSTT(settings)
 
 
@@ -245,11 +324,30 @@ class Transcriber:
         self._bus.publish(Activity(kind="stt", message=f"ready: {self._provider.describe()}"))
 
         while True:
-            item = self._inbox.get()
+            item = self._take()
             if item is _STOP:
                 return
             assert isinstance(item, AudioSegment)
             self._handle(item)
+
+    def _take(self) -> AudioSegment | object:
+        """Next utterance, skipping ones that piled up while Whisper was busy."""
+        item = self._inbox.get()
+        if item is _STOP:
+            return _STOP
+        skipped = 0
+        while True:
+            try:
+                nxt = self._inbox.get_nowait()
+            except queue.Empty:
+                break
+            if nxt is _STOP:
+                return _STOP
+            item = nxt
+            skipped += 1
+        if skipped:
+            log.info("dropped %d older utterance(s); transcribing the latest", skipped)
+        return item
 
     def _drain_until_stop(self) -> None:
         while self._inbox.get() is not _STOP:

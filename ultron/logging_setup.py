@@ -44,7 +44,12 @@ class SecretFilter(logging.Filter):
         return text
 
     def filter(self, record: logging.LogRecord) -> bool:
-        message = record.getMessage()
+        try:
+            message = record.getMessage()
+        except Exception:
+            message = str(record.msg)
+            record.msg = message
+            record.args = ()
         redacted = self.redact(message)
         if redacted != message:
             record.msg = redacted

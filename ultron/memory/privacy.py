@@ -1,0 +1,27 @@
+"""Words that must not be stored as facts or workspace titles."""
+
+BLOCKED = (
+    "password",
+    "passcode",
+    "credential",
+    "sign in",
+    "signin",
+    "log in",
+    "login",
+    "otp",
+    "bank",
+    "netbanking",
+    "upi",
+    "wallet",
+    "payment",
+    "checkout",
+    "whatsapp",
+    "signal",
+    "telegram",
+    "outlook",
+    "gmail",
+    "thunderbird",
+    "keepass",
+    "bitwarden",
+    "1password",
+)

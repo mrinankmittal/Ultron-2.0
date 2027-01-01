@@ -6,7 +6,7 @@ import numpy as np
 from tests.conftest import Recorder
 from ultron.errors import ProviderError
 from ultron.events import Activity, AudioSegment, ErrorEvent, EventBus, TextInput, Transcript
-from ultron.voice.stt import Transcriber, TranscriptResult
+from ultron.voice.stt import SpeechRecognitionSTT, Transcriber, TranscriptResult
 
 
 class FakeSTT:
@@ -36,6 +36,13 @@ class FakeSTT:
         return "fake stt"
 
 
+def test_speech_recognition_provider_builds_without_pyav(settings) -> None:
+    settings.stt.provider = "speech_recognition"
+    provider = SpeechRecognitionSTT(settings)
+    provider.load()
+    assert provider.describe().startswith("Google speech recognition")
+
+
 def segment(seconds: float = 1.0) -> AudioSegment:
     return AudioSegment(
         samples=np.zeros(int(16000 * seconds), np.float32), sample_rate=16000, duration_s=seconds
@@ -62,6 +69,34 @@ def test_segment_becomes_transcript_and_text_input(bus: EventBus, recorder: Reco
     text_input = recorder.of(TextInput)[0]
     assert text_input.source == "voice"  # type: ignore[attr-defined]
     assert any(a.kind == "stt" and a.message.startswith("ready") for a in recorder.of(Activity))  # type: ignore[attr-defined]
+
+
+def test_transcriber_keeps_only_the_latest_utterance(bus: EventBus, recorder: Recorder) -> None:
+    started = threading.Event()
+    release = threading.Event()
+
+    class SlowSTT(FakeSTT):
+        def transcribe(self, samples: np.ndarray, sample_rate: int) -> TranscriptResult:
+            started.set()
+            release.wait(1.0)
+            return super().transcribe(samples, sample_rate)
+
+    provider = SlowSTT(text="latest")
+    transcriber = Transcriber(bus, provider)
+    got = threading.Event()
+    bus.subscribe(TextInput, lambda e: got.set())
+    transcriber.start()
+    try:
+        assert transcriber.ready.wait(2.0)
+        bus.publish(segment(0.2))
+        assert started.wait(2.0)
+        bus.publish(segment(0.3))
+        bus.publish(segment(0.4))
+        release.set()
+        assert got.wait(2.0)
+    finally:
+        transcriber.stop(timeout=2.0)
+    assert provider.calls == [3200, 6400]
 
 
 def test_empty_transcript_is_dropped(bus: EventBus, recorder: Recorder) -> None:

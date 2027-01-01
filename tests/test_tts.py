@@ -5,7 +5,7 @@ from ultron.config import Settings
 from ultron.errors import ProviderError
 from ultron.events import Activity, EventBus, SpeechLevel
 from ultron.voice import tts as tts_module
-from ultron.voice.tts import Speaker, build_tts
+from ultron.voice.tts import Speaker, build_tts, synth_timeout_for
 
 
 class FakeProvider:
@@ -93,3 +93,28 @@ def test_build_tts_respects_provider_setting(settings: Settings) -> None:
     assert [p.name for p in build_tts(only_sapi)] == ["sapi"]
     none = settings.model_copy(update={"tts": settings.tts.model_copy(update={"provider": "none"})})
     assert build_tts(none) == []
+
+
+def test_synth_timeout_grows_with_long_text() -> None:
+    assert synth_timeout_for("hi", base=12) == 12
+    long = "word " * 80
+    assert 12 < synth_timeout_for(long, base=12) <= 30
+
+
+def test_skips_edge_after_a_timeout(settings: Settings, bus: EventBus, fake_player) -> None:
+    edge, sapi = FakeProvider("edge", fail=True), FakeProvider("sapi")
+    speaker = Speaker(settings, bus, [edge, sapi])
+    assert speaker.speak("first") is True
+    assert edge.calls == ["first"]
+    assert speaker.speak("second") is True
+    assert edge.calls == ["first"]
+    assert sapi.calls == ["first", "second"]
+
+
+def test_long_reply_uses_sapi_first(settings: Settings, bus: EventBus, fake_player) -> None:
+    edge, sapi = FakeProvider("edge"), FakeProvider("sapi")
+    speaker = Speaker(settings, bus, [edge, sapi])
+    text = "x" * 400
+    assert speaker.speak(text) is True
+    assert edge.calls == []
+    assert sapi.calls == [text]

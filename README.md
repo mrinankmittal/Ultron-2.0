@@ -5,11 +5,18 @@ futuristic control panel. Inspired by the NetHyTech "Jarvis" series and rebuilt 
 ground up with a service architecture, typed tools, local-first AI, and explicit safety
 controls.
 
-Current phase: **2 - Voice I/O**. The panel opens, ULTRON greets you by voice, and with the
-microphone on it transcribes what you say (faster-whisper, GPU or CPU) and answers aloud
-(Edge neural voice online, Windows voice offline). There is no command router yet: every
-command is acknowledged with "Command handling arrives in Phase 3". See
-`docs/IMPLEMENTATION_PLAN.md`.
+Current phase: **9 - Packaging**. A fresh clone plus `scripts/setup.ps1` (or the install
+steps below) is the supported way to run the assistant. The panel waits for **Ultron**,
+then greets you and takes spoken or typed commands. Allowlisted tools cover weather, news,
+Wikipedia research, deep research reports (Wikipedia + official RSS, analyst viewpoints,
+then a critic),
+YouTube or local recording notes (transcript + panel report + document RAG),
+site search, WhatsApp Desktop send and calls, trip briefings (weather plus OpenStreetMap
+hotels and flights), an optional second FastAPI TripMate app (`--tripmate`), voices, and an explicit
+camera with pinch control. Notes, tasks, reminders and a daily water log live in a
+local SQLite file.
+Documents are cited by file and page. Stop releases the microphone and camera. See
+`docs/USER_GUIDE.md` and `docs/PACKAGING.md`.
 
 ## Requirements
 
@@ -21,24 +28,48 @@ command is acknowledged with "Command handling arrives in Phase 3". See
 
 ## Install
 
+From the repository root (after `git clone`):
+
 ```powershell
-cd "d:\Desktop\Ultron 2.0"
+powershell -ExecutionPolicy Bypass -File .\scripts\setup.ps1
+```
+
+Or by hand, with uv:
+
+```powershell
 uv venv --python 3.11 .venv
-uv pip install -e ".[voice,dev]"
+uv pip install -e ".[voice,tools,llm,rag,vision,media,graph,dev]"
+.\.venv\Scripts\playwright.exe install chromium
 ```
 
 Without uv:
 
 ```powershell
 py -3.11 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -e ".[voice,dev]"
+.\.venv\Scripts\python.exe -m pip install -e ".[voice,tools,llm,rag,vision,media,graph,dev]"
+.\.venv\Scripts\playwright.exe install chromium
 ```
 
 `.[voice]` brings faster-whisper (with CUDA libraries for the GPU path), sounddevice,
 edge-tts, pyttsx3 and miniaudio. The speech model (`small`, ~460 MB) downloads into
 `%LOCALAPPDATA%\Ultron_2.0\models` the first time the assistant starts; later starts load
-it in about a second. Later phases add `.[tools]` and `.[llm]`. For a fully pinned
-environment use `uv pip sync requirements-lock.txt`.
+it in about a second. `.[tools]` brings pycaw (volume), wmi (brightness), pyautogui (seek
+arrows) and Playwright; `playwright install chromium` downloads ULTRON's own browser
+(~150 MB) into `%LOCALAPPDATA%\ms-playwright`. Without `.[tools]` the assistant still
+opens apps and sites, searches, reads system status and asks for confirmations; the
+volume, brightness, seek and browser commands say what is missing. `.[llm]` is `ollama`
+and `httpx`; without it, questions say the language-model extra is not installed.
+`.[rag]` is `pypdf` and `python-docx` so PDF and Word files can be indexed.
+`.[vision]` is `opencv-python-headless` for camera capture; without it, camera
+commands say the extra is missing. `.[media]` is `yt-dlp` for YouTube audio;
+analyzing a video also needs [FFmpeg](https://ffmpeg.org/) on PATH. English
+transcription uses the existing Whisper model. For a fully pinned environment use
+`uv pip sync requirements-lock.txt`.
+
+Ollama must be running (`ollama serve`) with the configured model pulled
+(`ollama pull qwen3.5:4b`). For a smaller, faster model: `llm.model = "gemma3:1b"`.
+Optional cloud: set `llm.provider = "cloud"` and
+`ULTRON_LLM__API_KEY` in `.env`.
 
 ## Configure
 
@@ -58,6 +89,9 @@ Runtime data (logs, database, models) lives in `%LOCALAPPDATA%\Ultron_2.0` by de
 ```powershell
 .\.venv\Scripts\python.exe -m ultron            # opens the panel in a Chrome app window
 .\.venv\Scripts\python.exe -m ultron --check    # diagnostics only, no window
+.\.venv\Scripts\python.exe -m ultron --validate # effective settings, extras, warnings
+.\.venv\Scripts\python.exe -m ultron --verify   # ruff + format + pytest + mypy
+.\.venv\Scripts\python.exe -m ultron --profile  # CPU, RAM, GPU, worker threads
 .\.venv\Scripts\python.exe -m ultron --no-window  # serve the panel; open the printed URL
 ```
 
@@ -71,12 +105,13 @@ ignore).
 ## Test and lint
 
 ```powershell
-.\.venv\Scripts\python.exe -m pytest
-.\.venv\Scripts\python.exe -m ruff check .
-.\.venv\Scripts\python.exe -m mypy
+.\.venv\Scripts\python.exe -m ultron --verify
+# same thing:
+powershell -ExecutionPolicy Bypass -File .\scripts\verify.ps1
 ```
 
-Results that were actually run are recorded in `docs/TESTING.md`.
+That is ruff, format check, pytest, and mypy. Results that were actually run are
+recorded in `docs/TESTING.md`. Limits of the current build are in `docs/PACKAGING.md`.
 
 ## Troubleshooting
 
@@ -91,6 +126,10 @@ Results that were actually run are recorded in `docs/TESTING.md`.
 | ULTRON does not hear you | Speak after the orb turns green. If it ignores short phrases, lower `stt.min_confidence`; if it answers to noise, lower `stt.max_no_speech_prob`. `voice.save_segments = true` saves what the mic captured to `<data_dir>\debug_audio` for inspection. |
 | Speech recognition is slow | The log line `whisper small loaded on …` says `cuda` or `cpu`. On CPU use `stt.model = "base"`. |
 | No voice, or a robotic voice | Online: Edge neural voice; offline: the Windows voice. `tts.provider = "sapi"` forces the offline voice; `tts.provider = "none"` mutes. |
+| Questions say the model cannot be reached | `--check` must show `ollama` OK. Start Ollama, or set `llm.provider = "none"` to keep commands only. |
+| Answers are slow the first time | The model is loading into VRAM. Warm `qwen3.5:4b` questions are usually a few seconds. |
+| Deep research takes minutes | It now makes three local model calls (personas, writer, critic). Set `research.max_analysts = 1` to skip personas, or say `deep research … with 1 analyst`. |
+| LangGraph Studio does not start | `pip install -e ".[graph]"`, then `python -m ultron --research-studio`. Studio needs `LANGSMITH_API_KEY` in `.env`. |
 
 ## Documentation
 
@@ -100,3 +139,4 @@ Results that were actually run are recorded in `docs/TESTING.md`.
 - `docs/DECISIONS.md` - technical decisions and trade-offs
 - `docs/TESTING.md` - tests and verification results
 - `docs/USER_GUIDE.md` - commands, settings and safety controls
+- `docs/PACKAGING.md` - fresh-clone setup, `--verify`, PyInstaller notes, release checklist

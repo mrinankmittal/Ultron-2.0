@@ -69,6 +69,18 @@ class Activity(Event):
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
+class PanelReport(Event):
+    """Full document for the panel card. Spoken reply stays the short briefing."""
+
+    title: str
+    body: str
+    extra: str = ""
+    kind: str = "deep_research"
+    score: str = ""
+    nodes: tuple[dict[str, str], ...] = ()
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
 class SpeechLevel(Event):
     """Loudness 0..1 of the voice currently playing; drives the orb."""
 
@@ -108,6 +120,66 @@ class ErrorEvent(Event):
 @dataclass(frozen=True, slots=True, kw_only=True)
 class ShutdownRequested(Event):
     reason: str = ""
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class ConfirmationRequested(Event):
+    """A consequential tool wants to run. The panel shows this and asks."""
+
+    request_id: str
+    tool: str
+    summary: str
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class ConfirmationAnswer(Event):
+    """The user's answer. Only ``accepted=True`` lets the tool run."""
+
+    request_id: str
+    accepted: bool
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class CameraChanged(Event):
+    """The camera was opened or released."""
+
+    on: bool
+    reason: str = ""
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class GestureSeen(Event):
+    """A hand pose or swipe the camera just classified. Drives the orb."""
+
+    name: str
+    x: float = 0.5
+    y: float = 0.5
+    size: float = 0.0
+    angle: float = 0.0
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class ListenRequested(Event):
+    """Ask the microphone to start or stop (panel, command, or a gesture)."""
+
+    on: bool
+    reason: str = ""
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class CameraFrame(Event):
+    """A small preview JPEG plus a hint, pushed while the camera is on."""
+
+    jpeg_b64: str
+    hint: str = ""
+    name: str = "none"
+
+
+@dataclass(frozen=True, slots=True, kw_only=True)
+class ConfirmationClosed(Event):
+    """The wait is over (answered, timed out, or stopping); the panel hides the dialog."""
+
+    request_id: str
 
 
 E = TypeVar("E", bound=Event)

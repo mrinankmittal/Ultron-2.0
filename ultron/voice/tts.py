@@ -52,6 +52,8 @@ class EdgeTTS:
 
         try:
             data = asyncio.run(asyncio.wait_for(run(), timeout))
+        except TimeoutError as exc:
+            raise ProviderError(f"edge-tts timed out after {timeout:.0f}s") from exc
         except Exception as exc:  # noqa: BLE001
             raise ProviderError(f"edge-tts failed: {type(exc).__name__}: {exc}") from exc
         if not data:
@@ -114,6 +116,11 @@ def build_tts(settings: Settings) -> list[TTSProvider]:
     return [edge, sapi]
 
 
+def synth_timeout_for(text: str, base: float = 12.0) -> float:
+    """Give Edge enough time for a long briefing, but do not wait forever."""
+    return min(30.0, max(base, 8.0 + len(text) / 18.0))
+
+
 class Speaker:
     """Speaks text through the first provider that works; publishes `SpeechLevel`."""
 
@@ -127,6 +134,7 @@ class Speaker:
         self._lock = threading.Lock()
         self._cancelled = threading.Event()
         self.synth_timeout = 12.0
+        self._skip_edge_until = 0.0
 
     @property
     def enabled(self) -> bool:
@@ -152,6 +160,12 @@ class Speaker:
     def cancel(self) -> None:
         self._cancelled.set()
         self._player.cancel()
+
+    def set_voice(self, voice: str) -> None:
+        """Swap the Edge voice for later replies. Next speak() uses the new name."""
+        self._settings.tts.voice = voice
+        self._providers = build_tts(self._settings)
+        self._skip_edge_until = 0.0
 
     def speak(self, text: str, on_level: Callable[[float], None] | None = None) -> bool:
         """Blocking. Returns True if the whole utterance played."""
@@ -183,16 +197,31 @@ class Speaker:
 
     def _synthesize(self, text: str) -> bytes | None:
         providers = list(self._providers)
-        # Skip the online voice straight away when there is no network.
-        if len(providers) > 1 and providers[0].name == "edge" and not is_online(timeout=0.8):
+        skip_edge = (
+            len(providers) > 1
+            and providers[0].name == "edge"
+            and (
+                not is_online(timeout=0.8)
+                or time.monotonic() < self._skip_edge_until
+                or len(text) > 360
+            )
+        )
+        if skip_edge:
             providers = providers[1:]
         for provider in providers:
             began = time.perf_counter()
+            timeout = (
+                synth_timeout_for(text, self.synth_timeout)
+                if provider.name == "edge"
+                else max(self.synth_timeout, 8.0)
+            )
             try:
-                data = provider.synthesize(text, self.synth_timeout)
+                data = provider.synthesize(text, timeout)
             except ProviderError as exc:
                 log.warning("%s", exc)
                 self._bus.publish(Activity(kind="tts", message=str(exc), status="failed"))
+                if provider.name == "edge":
+                    self._skip_edge_until = time.monotonic() + 300.0
                 continue
             log.debug(
                 "%s synthesized %d bytes in %.2fs",

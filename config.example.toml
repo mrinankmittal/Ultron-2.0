@@ -32,6 +32,7 @@ greetings_offline = [
 
 [voice]
 # Start listening as soon as the panel is up (otherwise click the orb or the Mic button).
+# Set true with wake_word so you can say "Ultron" without clicking Mic first.
 auto_listen = false
 # Microphone: device index, a substring of its name, or "" for the Windows default.
 input_device = ""
@@ -45,11 +46,23 @@ min_speech_ms = 300
 max_utterance_s = 15.0
 # Turn the mic off after this many quiet seconds (0 = keep listening until toggled).
 listen_timeout_s = 0.0
+# Spoken turns wait for the assistant name when true (typed input is never gated).
+# After "Ultron" / "hey Ultron" it speaks the startup greeting, then takes commands
+# for the rest of this run. You do not need to say the name again until you restart.
+wake_word = false
+# 0 = stay listening after the first name. Set e.g. 20 to require the name again
+# after that many quiet seconds.
+wake_hold_s = 0
+# Routine spoken notices stay queued between these times. Empty means off.
+# Say "quiet hours from 10 pm to 7 am" to override this until "end quiet hours".
+# A reply to something you just said is not held. Reminders and the battery warning still speak.
+quiet_start = ""
+quiet_end = ""
 # Debug aid: save every detected utterance to <data_dir>/debug_audio/*.wav.
 save_segments = false
 
 [stt]
-# faster_whisper | none
+# faster_whisper | speech_recognition | none
 provider = "faster_whisper"
 # tiny | base | small | medium | large-v3 (downloaded to <data_dir>/models on first use)
 model = "small"
@@ -79,3 +92,145 @@ level = "INFO"
 to_file = true
 max_bytes = 2000000
 backup_count = 3
+
+[llm]
+# auto | ollama | cloud | none
+# auto and ollama talk to a local Ollama server. cloud needs ULTRON_LLM__API_KEY in .env.
+provider = "auto"
+# qwen3.5:4b: tools + stronger answers, ~3.3 GB. gemma3:1b: smaller / faster fallback.
+model = "qwen3.5:4b"
+host = "http://127.0.0.1:11434"
+cloud_model = "gpt-4o-mini"
+base_url = "https://api.openai.com/v1"
+timeout_s = 45
+max_reply_tokens = 600
+context_tokens = 8192
+keep_alive = "30m"
+temperature = 0.3
+# off | low | medium | high  (off keeps spoken answers short; unused models ignore it)
+think = "off"
+allow_tools = true
+max_history = 12
+
+[tools]
+# Seconds the confirm dialog waits. No answer counts as "no".
+confirm_timeout_s = 20
+# Spoken warning and a toast at or below this battery percent, once per discharge.
+battery_alert_percent = 20
+battery_poll_s = 60
+# Seconds a confirmed shutdown or restart waits; "cancel shutdown" aborts it in time.
+power_delay_s = 30
+# City, state, or country used when you say "what's the weather" without a place.
+home_place = "Delhi"
+# Window-title fragments that count as a media player for arrow-key seeking.
+player_titles = ["youtube", "spotify", "vlc", "media player", "prime video", "netflix"]
+# Pause after WhatsApp Desktop opens, before pressing Enter to send.
+whatsapp_send_delay_s = 2.5
+
+# Extra names for WhatsApp. Built in: mummy/mom -> 9891326111, plus 9810765085 and 9958184743.
+[tools.whatsapp_contacts]
+# papa = "919810765085"
+
+[vision]
+# Open the camera at start so hand control is ready. Cam / "camera on" also starts it.
+gestures = false
+# Local Ollama vision model used by "what do you see" (pull it yourself).
+vlm_model = "moondream"
+# OpenCV device index. 0 is usually the built-in camera.
+device_index = 0
+
+# Apps you can open by name, merged onto the built-in list (notepad, calculator, chrome,
+# edge, explorer, paint, terminal, settings, store). Values are a Start-menu name, an exe
+# path, or a URL protocol. An empty value removes a built-in name. The words you speak
+# are only ever matched against these keys; they are never launched themselves.
+[apps]
+# vscode = "C:/Users/you/AppData/Local/Programs/Microsoft VS Code/Code.exe"
+# spotify = "spotify:"
+
+[research]
+# Wikipedia plus official news RSS, then analyst viewpoints, a writer, and a critic.
+# `research {topic}` stays a short Wikipedia briefing.
+max_sources = 5
+include_rss = true
+# 1 skips personas (faster). 2 or 3 adds stock viewpoints without a planner call.
+max_analysts = 2
+# Seconds the research writer may wait on Ollama. Conversation stays on llm.timeout_s.
+# complete_timeout_s = 90
+# Use the LangGraph extra when it is installed. Linear fallback otherwise.
+use_langgraph = true
+# Send traces to LangSmith only when a key is set (see .env.example).
+langsmith = false
+langsmith_project = "ultron-research"
+
+[coding]
+# Explain / review / draft / write allowlisted files, or run pytest.
+# Writes stay in <data_dir>/code. Reads may also use the Ultron project folder.
+enabled = true
+# allow_project_read = true
+
+[travel]
+# Spoken trip briefing. Advice only — Ultron never books a ticket or hotel.
+enabled = true
+default_days = 5
+max_days = 14
+# Optional official search keys (see .env.example). Empty still plans flights
+# and hotels from the local city list, then the map. Flight origin is tools.home_place.
+# llm_draft = false  # set true to rewrite the briefing with Ollama (slower)
+
+[water]
+# Personal daily hydration log. One goal for this machine; not medical advice.
+enabled = true
+goal_ml = 2000
+# Spoken "glass" size.
+glass_ml = 250
+max_ml_per_log = 3000
+# Rewrite the status with the local model. Logging still works if Ollama is down.
+llm_feedback = true
+
+[media_intel]
+# YouTube or local audio/video notes. English uses the existing Whisper model.
+# Hinglish sends audio to Sarvam only when SARVAM_API_KEY is set.
+chunk_s = 600
+# First 10 minutes when captions are missing. Raise to read more of a long file.
+max_seconds = 600
+prefer_captions = true
+# work_dir = "C:/Users/you/AppData/Local/Ultron_2.0/media"
+
+[context]
+# Foreground app awareness. Off until you set enabled = true.
+# Stores the process name, a window title, and a project guess when the front
+# window changes. Passwords, banking, and chat windows keep the app name only.
+# No screenshots and no keystrokes.
+enabled = false
+sample_s = 5
+keep = 400
+# Extra title or process fragments to leave out, besides the built-in list.
+blocked = []
+
+[proactive]
+# Break and task-switch notes. Off until enabled. Needs context.enabled
+# for episode timing. speak = false keeps them in the queue until you ask.
+enabled = false
+speak = false
+sample_s = 60
+long_session_min = 90
+switch_window_min = 10
+switch_count = 4
+
+[rag]
+# Folder of PDF / Word / text / markdown to index. Empty = <data_dir>/documents.
+# documents_dir = "D:/Documents/Ultron"
+chunk_chars = 800
+chunk_overlap = 100
+top_k = 4
+min_score = 0.2
+# hash = always available. minilm = sentence-transformers on CPU (optional extra).
+embedder = "hash"
+# Largest file the Data-card Upload button or `upload a document` will accept.
+max_upload_mb = 20
+
+# Sites you can open or search by name. Built-ins include youtube, google, amazon,
+# flipkart, wikipedia, maps, spotify, and the rest of the search catalog.
+# An empty value removes a built-in name. Unknown extra sites open a Google site: search.
+[sites]
+# reddit = "https://www.reddit.com"

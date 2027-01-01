@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>ULTRON hologram preview</title>
+  <style>
+    html, body { margin: 0; height: 100%; background: #020308; }
+    #orb { width: 100%; height: 100%; display: block; }
+  </style>
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "./lib/three.module.js"
+    }
+  }
+  </script>
+</head>
+<body>
+  <canvas id="orb"></canvas>
+  <script type="module">
+    import { Orb } from "./orb.js?v=holo24";
+    window.ultronOrb = new Orb(document.getElementById("orb"));
+  </script>
+</body>
+</html>
